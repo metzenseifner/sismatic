@@ -1,13 +1,29 @@
-//! The storage port: the seam the two halves of the system meet across.
+//! The storage ports: the seam the request side and the device side meet across.
 //!
-//! `sismatic-sync` writes through [`WriteStore`], `sismatic-http-api` reads
-//! through [`ReadStore`], and only the composition root knows the two traits are
-//! one object. Neither side can name the other, which is what keeps the read
-//! side free of a compile path to the device model.
+//! The store holds two models. The *observations* are what each device last
+//! reported, field by field. The *intents* (the [`outbox`]) are what callers
+//! asked devices to do, queued per device. The ports are split by model and by
+//! capability, so each holder can name only the verbs it uses:
 //!
-//! A third port, [`Lifecycle`], says what stops being recorded. It is separate
-//! from the write side because it is written by a different caller on a
-//! different clock — a sweeper on a timer, not a poll loop on a device — and a
+//! | Model        | Port                                  | Held by                         |
+//! |--------------|---------------------------------------|---------------------------------|
+//! | observations | [`WriteStore`]                        | `sismatic-sync` (projection writer) |
+//! | observations | [`ReadStore`]                         | `sismatic-http-api`             |
+//! | observations | [`Lifecycle`]                         | the composition root's sweeper  |
+//! | intents      | [`outbox::WriteSubmit`], [`outbox::WriteLog`], [`GroupState`] | `sismatic-http-api` |
+//! | intents      | [`outbox::WriteDrain`]                | `sismatic-intent-relay`         |
+//! | intents      | [`outbox::Reconcile`]                 | `sismatic-sync`, `sismatic-intent-relay` |
+//!
+//! Only the composition root knows which of these are one object. Neither the
+//! request side nor the device side can name the other, which is what keeps
+//! `sismatic-http-api` free of a compile path to the device model.
+//!
+//! `sismatic-sync` is the *projection writer*: it keeps the observations
+//! current. It is not the CQRS write side, which is the outbox.
+//!
+//! [`Lifecycle`] says what stops being recorded. It is separate from
+//! [`WriteStore`] because it is written by a different caller on a different
+//! clock — a sweeper on a timer, not a poll loop on a device — and a
 //! `WriteStore` that also pruned would hand every poll loop a method it must
 //! never call. See [`lifecycle`] for the rest of the argument.
 //!
@@ -22,8 +38,8 @@
 //! last: `latest` would answer with whichever field happened to be polled most
 //! recently, and no caller could ask for the field it actually wanted.
 //!
-//! The pair is therefore the store's primary key, and it is the write side's
-//! grain as well — one poll loop, one key, no two loops contending for a slot.
+//! The pair is therefore the store's primary key, and it is the projection
+//! writer's grain as well — one poll loop, one key, no two loops contending for a slot.
 //! [`latest_all`](ReadStore::latest_all) exists because "everything known about
 //! this device" is a genuinely different question from a point read, and one an
 //! adapter can answer far better than a caller looping over a field catalog it

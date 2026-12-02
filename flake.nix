@@ -1595,6 +1595,15 @@
               '';
               pkgs.runCommand "internal-dep-versions-ok" { } "touch $out";
 
+            # The workspace's architecture, declared in Cargo.toml under
+            # [workspace.metadata.architecture]: which kind of crate may depend on
+            # which, what must stay unreachable, the stable-dependencies principle,
+            # and the store ports each crate may name (through its clippy.toml).
+            dependency-graph = import ./nix/dependency-graph.nix {
+              inherit lib pkgs;
+              root = ./.;
+            };
+
             # Security advisories against the pinned advisory-db input.
             # Update with: nix flake update advisory-db
             audit = craneLib.cargoAudit {

@@ -2,7 +2,7 @@
 //!
 //! [`ReadStore`](crate::ReadStore) and [`WriteStore`](crate::WriteStore) say
 //! what is *recorded*; this port says what stops being recorded. It is a third
-//! port rather than a pair of methods on the write side because the two are
+//! port rather than a pair of methods on `WriteStore` because the two are
 //! written by different callers on different clocks: the sync driver writes a
 //! read the instant a device answers, and the sweeper deletes on a schedule
 //! nobody polls. A `WriteStore` that also pruned would hand every poll loop a

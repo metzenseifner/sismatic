@@ -1,4 +1,6 @@
-//! The write side: poll each device on a schedule and persist the results.
+//! The projection writer: poll each device on a schedule and persist the
+//! results as observations. (The CQRS write side is the outbox, drained by
+//! `sismatic-intent-relay`.)
 //!
 //! [`spawn`] is the composition root's entry point. It mirrors [`tokio::spawn`]'s
 //! contract — it must be called from *within* a Tokio runtime, it returns
@@ -140,14 +142,14 @@ use sismatic_core::devices::registry::Registry;
 use sismatic_core::protocol::Value;
 use sismatic_core::protocol::instructions::query::Query;
 use sismatic_store::DynWriteStore;
-use sismatic_store::outbox::DynWriteDrain;
+use sismatic_store::outbox::DynReconcile;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, instrument, warn};
 
-use crate::dto;
+use sismatic_translate::value as dto;
 
 /// What to poll and how often.
 ///
@@ -179,7 +181,7 @@ pub struct SyncConfig {
     /// read: the supervisor holds the `Arc<Registry>` already, so all this has
     /// to carry is "look again". That is also what makes a [`watch`]'s lossiness
     /// free here — three device changes arriving faster than the supervisor
-    /// wakes collapse into one reconcile against the same final fleet, which is
+    /// wakes collapse into one convergence against the same final fleet, which is
     /// the right answer rather than a tolerated approximation.
     ///
     /// A deployment whose fleet is fixed for the life of the process passes
@@ -192,7 +194,11 @@ pub struct SyncConfig {
     /// read side alone. The port is optional rather than a second `spawn`
     /// because one poll of `RUNNING_STATE` serves both readers, and polling it
     /// twice would double the exchanges on the field polled most often.
-    pub reconciler: Option<DynWriteDrain>,
+    ///
+    /// The port is [`Reconcile`](sismatic_store::outbox::Reconcile) alone, so a
+    /// poll loop can fold a state into the outbox and cannot claim or settle a
+    /// queued write.
+    pub reconciler: Option<DynReconcile>,
 }
 
 /// Hand-written rather than derived because `reconciler` is a trait object, and
@@ -341,7 +347,7 @@ async fn supervise(
     // nobody polls is a property of the schedule, and repeating it per device
     // would say the same thing as many times as there are devices. Only at
     // startup — after that a field being switched off is a *change*, and
-    // `Loops::reconcile` says so as one.
+    // `Loops::converge` says so as one.
     for field in schedule.iter().filter(|f| f.interval.is_none()) {
         info!(
             field = field.name,
@@ -349,7 +355,7 @@ async fn supervise(
         );
     }
 
-    let initial = loops.reconcile(&schedule);
+    let initial = loops.converge(&schedule);
     info!(
         tasks = loops.tasks.len(),
         declined = initial.declined,
@@ -371,7 +377,7 @@ async fn supervise(
             changed = fields.changed(), if watching_fields => match changed {
                 Ok(()) => {
                     schedule = fields.borrow_and_update().clone();
-                    report(loops.reconcile(&schedule), &loops, "the poll schedule changed");
+                    report(loops.converge(&schedule), &loops, "the poll schedule changed");
                 }
                 Err(_) => watching_fields = false,
             },
@@ -381,13 +387,13 @@ async fn supervise(
                     // read: what it says is "look again", and the registry is
                     // what gets looked at. That is also why losing intermediate
                     // values costs nothing — three device changes collapsing
-                    // into one wake-up reconcile against the same final fleet.
+                    // into one wake-up convergence against the same final fleet.
                     fleet.borrow_and_update();
                     // Against the schedule already in force. Re-borrowing
                     // `fields` here would apply a pending schedule change on the
                     // fleet's wake-up and leave its own arm reporting a no-op,
                     // attributing the change to the wrong event in the log.
-                    report(loops.reconcile(&schedule), &loops, "the device fleet changed");
+                    report(loops.converge(&schedule), &loops, "the device fleet changed");
                 }
                 Err(_) => watching_fleet = false,
             },
@@ -400,7 +406,7 @@ async fn supervise(
     while loops.tasks.join_next().await.is_some() {}
 }
 
-/// Log what a reconcile did, at a level that follows whether it did anything.
+/// Log what a convergence did, at a level that follows whether it did anything.
 ///
 /// A pass that moves nothing is `debug`, because "the request landed and changed
 /// nothing" is otherwise indistinguishable from a request that never arrived —
@@ -426,7 +432,7 @@ fn report(change: Change, loops: &Loops, what: &'static str) {
 struct Loops {
     registry: Arc<Registry>,
     write: DynWriteStore,
-    reconciler: Option<DynWriteDrain>,
+    reconciler: Option<DynReconcile>,
     /// The driver's token. Every loop's is a child of it, so one cancel stops
     /// the fleet and no per-field token can outlive the driver.
     cancel: CancellationToken,
@@ -480,7 +486,7 @@ struct Wanted {
     device: Uuid,
 }
 
-/// What one pass of [`Loops::reconcile`] did, for the line it logs.
+/// What one pass of [`Loops::converge`] did, for the line it logs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Change {
     started: usize,
@@ -516,7 +522,7 @@ impl Change {
 
 impl Loops {
     /// Make what is running match `schedule`, and report what moved.
-    fn reconcile(&mut self, schedule: &[FieldSchedule]) -> Change {
+    fn converge(&mut self, schedule: &[FieldSchedule]) -> Change {
         // Reap what the last change stopped, before adding to the set. Those
         // tasks have long since finished — they were cancelled a schedule ago —
         // so this is collecting handles rather than waiting on anything, and it
@@ -647,7 +653,7 @@ impl Loops {
     /// It does not *wait*: cancellation is cooperative, so a loop midway through
     /// an SSH exchange finishes it, and blocking the supervisor on that would
     /// hold up every other pair in the same change — including the one this pair
-    /// is being re-timed to. The tasks are reaped at the next reconcile, or
+    /// is being re-timed to. The tasks are reaped at the next convergence, or
     /// drained at shutdown.
     fn stop(&mut self, key: &Key) {
         if let Some(running) = self.running.remove(key) {
@@ -758,7 +764,7 @@ async fn poll_loop(
     device: Arc<Device>,
     field: String,
     write: DynWriteStore,
-    reconciler: Option<DynWriteDrain>,
+    reconciler: Option<DynReconcile>,
     interval: Duration,
     cancel: CancellationToken,
 ) {
@@ -893,9 +899,9 @@ async fn poll_loop(
                 // let Ok(value)` below. Deliberately outside `health`: a store that will not take
                 // an observation says nothing about whether the device answered — the same reason a
                 // failed `upsert_latest` is not folded in.
-                if let Some((drain, state)) = to_report
-                   && let Err(err) = drain
-                       .observe(device.id().to_string(), dto::state_to_dto(state))
+                if let Some((reconciler, state)) = to_report
+                   && let Err(err) = reconciler
+                       .reconcile(device.id().to_string(), dto::state_to_dto(state))
                        .await
                {
                    warn!(device = device.id(), %err, "failed to report the observed recording state");
@@ -1095,7 +1101,7 @@ mod tests {
 
     // The wire `RecordingState`, not core's: `observe` takes what
     // `dto::state_to_dto` produces.
-    use sismatic_api_types::{DeviceId, Read, RecordingState, WriteId, WriteRecord};
+    use sismatic_api_types::{DeviceId, Read, RecordingState};
     use std::collections::BTreeSet;
 
     use sismatic_core::devices::auto_disabled::VetoSource;
@@ -1106,7 +1112,7 @@ mod tests {
     use sismatic_core::devices::transport::Transport;
     use sismatic_core::devices::transport::fake::{Exhausted, FakeTransport};
     use sismatic_core::protocol::SisError;
-    use sismatic_store::outbox::{Claim, Outcome, WriteDrain};
+    use sismatic_store::outbox::Reconcile;
     use sismatic_store::{WriteError, WriteStore};
 
     use super::*;
@@ -1135,11 +1141,7 @@ mod tests {
         }
     }
 
-    /// A [`WriteDrain`] that records what was observed and does nothing else.
-    /// A poll loop only ever calls `observe`; the other three methods belong to
-    /// the relay, and stubbing them `Ok`-and-empty rather than `unimplemented!`
-    /// means a loop that wrongly reached for one fails an assertion here rather
-    /// than panicking inside a spawned task, where the panic is easy to miss.
+    /// A [`Reconcile`] that records what was observed and does nothing else.
     #[derive(Default)]
     struct RecordingReconciler {
         observed: Mutex<Vec<(String, RecordingState)>>,
@@ -1152,35 +1154,14 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl WriteDrain for RecordingReconciler {
-        async fn claim_next(
-            &self,
-            _device: DeviceId,
-            _at: Timestamp,
-        ) -> Result<Option<Claim>, WriteError> {
-            Ok(None)
-        }
-
-        async fn settle(
-            &self,
-            _id: WriteId,
-            _outcome: Outcome,
-            _at: Timestamp,
-        ) -> Result<(), WriteError> {
-            Ok(())
-        }
-
-        async fn observe(
+    impl Reconcile for RecordingReconciler {
+        async fn reconcile(
             &self,
             device: DeviceId,
             observed: RecordingState,
         ) -> Result<(), WriteError> {
             self.observed.lock().expect("lock").push((device, observed));
             Ok(())
-        }
-
-        async fn in_flight(&self, _device: DeviceId) -> Result<Vec<WriteRecord>, WriteError> {
-            Ok(Vec::new())
         }
     }
 
@@ -1543,7 +1524,7 @@ mod tests {
         handle.shutdown().await;
     }
 
-    /// Removing a device stops exactly its loops, and a fleet change reconciles
+    /// Removing a device stops exactly its loops, and a fleet change converges
     /// against the schedule already in force rather than re-reading one.
     #[tokio::test]
     async fn removing_a_device_stops_its_loops_and_leaves_the_rest() {

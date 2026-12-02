@@ -11,6 +11,7 @@ use crate::{ReadError, WriteError};
 pub type DynWriteSubmit = Arc<dyn WriteSubmit>;
 pub type DynWriteLog = Arc<dyn WriteLog>;
 pub type DynWriteDrain = Arc<dyn WriteDrain>;
+pub type DynReconcile = Arc<dyn Reconcile>;
 
 /// Everything one submission carries, grouped because the values are only
 /// meaningful together and an adapter needs all of them inside one critical
@@ -213,14 +214,33 @@ pub trait WriteDrain: Send + Sync {
     /// a start that never reached the device does not freeze metadata forever.
     async fn settle(&self, id: WriteId, outcome: Outcome, at: Timestamp) -> Result<(), WriteError>;
 
-    /// Fold a state the device actually reported into the desired recording
-    /// state. This is how a recording started from the device's front panel
-    /// becomes visible to the admission table.
-    async fn observe(&self, device: DeviceId, observed: RecordingState) -> Result<(), WriteError>;
-
     /// Writes left `InFlight` by a previous process. Returned so the relay
     /// can decide per write whether to replay; see the recovery section.
     async fn in_flight(&self, device: DeviceId) -> Result<Vec<WriteRecord>, WriteError>;
+}
+
+/// Folding what a device reported into its desired recording state. Held by
+/// `sismatic-sync`, whose `RUNNING_STATE` poll reports on a timer, and by
+/// `sismatic-intent-relay`, which re-reads the device before a metadata write,
+/// before a reboot, and when it recovers writes a previous process left in
+/// flight.
+///
+/// A port of its own rather than a fourth method on [`WriteDrain`], because the
+/// two have different holders. The poll loop needs this one verb; on
+/// `WriteDrain` it would also be handed `claim_next` and `settle`, and nothing
+/// but review would stop it from dispatching a write. Split, a poll loop cannot
+/// name the queue at all.
+///
+/// The call is an Event Message (Hohpe & Woolf): the device is a second source
+/// of commands, through its front panel, and this is how such a command reaches
+/// the admission table. When the device and the outbox disagree, the device
+/// wins, except when it reports nothing; see [`reconcile`] for the table.
+#[async_trait::async_trait]
+pub trait Reconcile: Send + Sync {
+    /// Fold `observed` into `device`'s desired recording state, advancing the
+    /// epoch when the observation opens a recording this process never admitted.
+    async fn reconcile(&self, device: DeviceId, observed: RecordingState)
+    -> Result<(), WriteError>;
 }
 
 /// An [`Intent`] with its payload stripped. The admission table depends on the

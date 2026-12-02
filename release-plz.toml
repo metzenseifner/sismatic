@@ -264,3 +264,10 @@ version_group = "sismatic"
 name = "sismatic-catalog-macros"
 release = false
 git_tag_name = "{{ package }}-v{{ version }}"
+
+# Step one of the two-step procedure, as for sismatic-catalog-macros above:
+# unreleased with a scoped template until a release tag containing it exists.
+[[package]]
+name = "sismatic-translate"
+release = false
+git_tag_name = "{{ package }}-v{{ version }}"

@@ -10,7 +10,9 @@ license.workspace = true
 # more: no `sismatic-core`, no transport, no persistence. Keeping its dependency
 # cone this small is what lets both the server and every client share it without
 # any of them dragging in the others — and, critically, what keeps the frontends
-# free of a compile path to `sismatic-core` (see the workspace design note §2).
+# free of a compile path to `sismatic-core`. The rule is declared, and checked
+# by `nix flake check`, under [workspace.metadata.architecture] in the root
+# Cargo.toml: kind `contract` may depend on no other workspace crate.
 serde.workspace = true
 
 # Optional: emit TypeScript definitions from these same structs so the React

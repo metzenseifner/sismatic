@@ -3252,7 +3252,7 @@ dependencies = [
  "sismatic-core",
  "sismatic-store",
  "sismatic-store-memory",
- "sismatic-sync",
+ "sismatic-translate",
  "tokio",
  "tokio-util",
  "tracing",
@@ -3290,6 +3290,7 @@ dependencies = [
  "sismatic-store",
  "sismatic-store-memory",
  "sismatic-sync",
+ "sismatic-translate",
  "tokio",
  "tokio-util",
  "toml 0.8.23",
@@ -3327,13 +3328,22 @@ version = "0.10.1"
 dependencies = [
  "async-trait",
  "chrono",
- "serde_json",
  "sismatic-api-types",
  "sismatic-core",
  "sismatic-store",
+ "sismatic-translate",
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "sismatic-translate"
+version = "0.10.1"
+dependencies = [
+ "serde_json",
+ "sismatic-api-types",
+ "sismatic-core",
 ]
 
 [[package]]

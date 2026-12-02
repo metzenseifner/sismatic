@@ -514,7 +514,7 @@ fn read_bytes(read: &Read) -> u64 {
 ///
 /// Wildcard-free so a variant added to the wire model is a build error here
 /// rather than a value silently estimated at zero — the same drift sentinel
-/// `sismatic_sync::dto` uses at the other end of the same enum.
+/// `sismatic_translate::value` uses at the other end of the same enum.
 fn value_bytes(value: &ReadValue) -> u64 {
     let heap = match value {
         ReadValue::Text(s) | ReadValue::Version(s) | ReadValue::Ack(s) => s.len(),

@@ -15,11 +15,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use sismatic_api_types::{AutoDisabledField, ConnectionStatus, DeviceId};
-use sismatic_core::devices::auto_disabled::AutoDisabledField as AutoDisabled;
-use sismatic_core::devices::device::{Connectivity, Device};
+use sismatic_api_types::DeviceId;
+use sismatic_core::devices::device::Device;
 use sismatic_core::devices::registry::Registry;
 use sismatic_store::status::{DeviceStatus, Observation};
+use sismatic_translate::status::{auto_disabled_to_dto, connection_to_dto};
 
 /// Reports what the registry's devices are doing, without dialing any of them.
 pub struct RegistryStatus {
@@ -58,51 +58,20 @@ impl DeviceStatus for RegistryStatus {
 /// mid-poll, which is exactly when an operator looks at it.
 fn observe(device: &Device) -> Observation {
     Observation {
-        connection: to_dto(device.connectivity()),
+        connection: connection_to_dto(device.connectivity()),
         auto_disabled: device
             .auto_disabled()
             .snapshot()
             .into_iter()
-            .map(to_field_dto)
+            .map(auto_disabled_to_dto)
             .collect(),
-    }
-}
-
-/// Map core's learned-veto entry onto the wire shape.
-///
-/// The one lossy step is deliberate: a `Duration` becomes whole seconds,
-/// because the wire spells every other delay that way (`interval_secs`,
-/// `retry_in_secs`) and a self-heal window is configured in seconds to begin
-/// with. A sub-second remainder would be reporting precision the setting that
-/// produced it never had.
-fn to_field_dto(field: AutoDisabled) -> AutoDisabledField {
-    AutoDisabledField {
-        name: field.name,
-        refusals: field.refusals,
-        disabled: field.disabled,
-        retry_in_secs: field.retry_in.map(|wait| wait.as_secs()),
-    }
-}
-
-/// Map core's connectivity onto the wire enum.
-///
-/// Wildcard-free, so a fifth [`Connectivity`] state is a build error here until
-/// someone decides what a client should be told about it — the same drift
-/// sentinel `sismatic_sync::dto` uses for reads. [`ConnectionStatus`] has one
-/// variant this cannot produce, `Unknown`, which is reserved for the id the
-/// registry does not hold at all.
-const fn to_dto(connectivity: Connectivity) -> ConnectionStatus {
-    match connectivity {
-        Connectivity::Warm => ConnectionStatus::Warm,
-        Connectivity::Busy => ConnectionStatus::Busy,
-        Connectivity::Cold => ConnectionStatus::Cold,
-        Connectivity::Gated => ConnectionStatus::Gated,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sismatic_api_types::ConnectionStatus;
     use std::collections::BTreeSet;
     use std::time::Duration;
 

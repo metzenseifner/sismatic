@@ -155,7 +155,7 @@ pub async fn list_group_fields(
 ///
 /// This does not widen what the read routes can do. [`WriteLog`] reads what was
 /// appended and cannot append; the narrowing that matters — no `WriteStore`, no
-/// `WriteDrain`, one write verb behind `submit` — is untouched, and the port was
+/// `WriteDrain`, no `Reconcile`, one write verb behind `submit` — is untouched, and the port was
 /// already assembled into the application for the `/v1/writes` routes. The scope
 /// boundary being crossed is a conceptual one, and the read side already crosses
 /// it: [`GroupState`] is the same outbox, and every `sync` verdict on this route

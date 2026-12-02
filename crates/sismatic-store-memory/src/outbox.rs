@@ -1,5 +1,5 @@
-//! An in-memory outbox: the [`WriteSubmit`] / [`WriteLog`] /
-//! [`WriteDrain`] trio the write side runs on today, plus the [`GroupState`]
+//! An in-memory outbox: the [`WriteSubmit`] / [`WriteLog`] / [`WriteDrain`] /
+//! [`Reconcile`] ports the write side runs on today, plus the [`GroupState`]
 //! read the group routes answer from.
 //!
 //! # Shape
@@ -90,7 +90,7 @@ use sismatic_api_types::{
 };
 use sismatic_store::group::{GroupState, expects};
 use sismatic_store::outbox::{
-    BarrierPolicy, Claim, Outcome, Submission, SubmitError, Verb, WriteDrain, WriteLog,
+    BarrierPolicy, Claim, Outcome, Reconcile, Submission, SubmitError, Verb, WriteDrain, WriteLog,
     WriteSubmit, admit, epoch_of, opens_recording, reconcile, retryable, rollback,
 };
 use sismatic_store::{ReadError, WriteError};
@@ -868,21 +868,6 @@ impl WriteDrain for MemoryOutbox {
         Ok(())
     }
 
-    async fn observe(&self, device: DeviceId, observed: RecordingState) -> Result<(), WriteError> {
-        let mut state = self.state();
-        let log = state.logs.entry(device).or_default();
-        let before = log.desired_recording_state;
-        let after = reconcile(before, observed);
-        // A recording started from the front panel opens a take this process
-        // never admitted, and the metadata of the previous one is sealed by it
-        // just the same.
-        if opens_recording(before, after) {
-            log.epoch += 1;
-        }
-        log.desired_recording_state = after;
-        Ok(())
-    }
-
     async fn in_flight(&self, device: DeviceId) -> Result<Vec<WriteRecord>, WriteError> {
         let state = self.state();
         let Some(log) = state.logs.get(&device) else {
@@ -894,6 +879,30 @@ impl WriteDrain for MemoryOutbox {
             .filter_map(|id| self.records.get(id).map(|r| r.clone()))
             .filter(|r| r.status == WriteStatus::InFlight)
             .collect())
+    }
+}
+
+#[async_trait::async_trait]
+impl Reconcile for MemoryOutbox {
+    async fn reconcile(
+        &self,
+        device: DeviceId,
+        observed: RecordingState,
+    ) -> Result<(), WriteError> {
+        let mut state = self.state();
+        let log = state.logs.entry(device).or_default();
+        let before = log.desired_recording_state;
+        // The free function `outbox::reconcile`, not this method: the policy
+        // table is pure and shared by every adapter.
+        let after = reconcile(before, observed);
+        // A recording started from the front panel opens a take this process
+        // never admitted, and the metadata of the previous one is sealed by it
+        // just the same.
+        if opens_recording(before, after) {
+            log.epoch += 1;
+        }
+        log.desired_recording_state = after;
+        Ok(())
     }
 }
 
@@ -1523,7 +1532,7 @@ mod tests {
         let outbox = outbox();
         assert!(submit(&outbox, "before", title("a")).await.is_ok());
         outbox
-            .observe(DEV.to_owned(), RecordingState::Started)
+            .reconcile(DEV.to_owned(), RecordingState::Started)
             .await
             .unwrap();
         assert!(submit(&outbox, "after", title("b")).await.is_err());
@@ -1537,7 +1546,7 @@ mod tests {
             .await
             .unwrap();
         outbox
-            .observe(DEV.to_owned(), RecordingState::Unknown)
+            .reconcile(DEV.to_owned(), RecordingState::Unknown)
             .await
             .unwrap();
         assert_eq!(

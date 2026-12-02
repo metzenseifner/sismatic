@@ -1,17 +1,13 @@
-//! `sismatic-sync` — the populate / keep-in-sync layer.
+//! `sismatic-sync` — the projection writer.
 //!
-//! This is the unique crate that sees both `sismatic-core` (the device model) and
-//! `sismatic-api-types` (the serialization contract), so it is where the two are translated into
-//! each other. The poll loop and rate/backpressure policy will land here too; for now the crate
-//! carries the [`dto`] conversion — the seam that keeps the copied serialization types from
-//! drifting away from core's decoded values.
+//! Polls each device on a schedule through `sismatic-core` and records what it
+//! read through the store's `WriteStore` port, so the HTTP side can answer
+//! questions about a device without dialing it. A `RUNNING_STATE` poll is also
+//! reported through the `Reconcile` port, which folds it into the outbox.
+//!
+//! The mapping from a decoded device value onto its wire DTO lives in
+//! `sismatic-translate`, which `sismatic-intent-relay` uses as well.
 
-pub mod dto;
-
-// The write-side driver. Behind the `driver` feature because, unlike `dto`, it
-// pulls tokio + a clock and turns on `sismatic-core/ssh` — see the Cargo.toml
-// note on keeping the pure conversion's dependency cone light.
-#[cfg(feature = "driver")]
 mod driver;
-#[cfg(feature = "driver")]
+
 pub use driver::{FieldSchedule, SyncConfig, SyncHandle, fixed, fixed_fleet, spawn};

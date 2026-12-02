@@ -1,5 +1,4 @@
-//! Mapper between Intent -> Instruction, the write-side counterpart of sismatic-sync::dto.
-//! `Intent -> Instruction`, the write-side counterpart of `sismatic_sync::dto`.
+//! `Intent -> Instruction`: the write-direction counterpart of [`value`](crate::value).
 //!
 //! Exhaustive by construction. Do not add a catch-all arm: the wildcard is the
 //! only thing that could let a new `Intent` variant reach a device as silence.

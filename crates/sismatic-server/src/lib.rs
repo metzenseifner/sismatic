@@ -13,12 +13,14 @@
 //!   the one of the four that talks to no device at all, and the reason it
 //!   lives in this crate rather than in one of its own.
 //!
-//! The three device-facing sides meet at two ports and nowhere else. That is what lets the HTTP
-//! side accept a write without being able to name a `Device`: it appends an
-//! intent, and the relay — the only one of the three that may name one —
-//! performs it. This function is the only place that knows the store behind
-//! `DynReadStore` and `DynWriteStore` is one object, and the outbox behind the
-//! three write ports is another.
+//! The three sides meet at the store's ports and nowhere else. That is what
+//! lets the HTTP side accept a write without being able to name a `Device`: it
+//! appends an intent, and the relay performs it. The poll side and the relay
+//! are the two that may name a `Device`. They share the device registry and,
+//! of the store's ports, only `Reconcile`, through which each folds an observed
+//! recording state into the outbox. This function is the only place that knows
+//! the store behind `DynReadStore` and `DynWriteStore` is one object, and the
+//! outbox behind the five outbox ports is another.
 //!
 //! Alongside the write side it runs [`SisKeepalive`], core's keep-warm
 //! supervisor, which opens and holds a connection to every device the devices
@@ -56,7 +58,7 @@ use sismatic_core::protocol::instructions::setting::Setting;
 use sismatic_http_api::{DynLiveConfig, Ports, ServerHandle, Stamp};
 use sismatic_store::group::DynGroupState;
 use sismatic_store::lifecycle::DynLifecycle;
-use sismatic_store::outbox::{DynWriteDrain, DynWriteLog, DynWriteSubmit};
+use sismatic_store::outbox::{DynReconcile, DynWriteDrain, DynWriteLog, DynWriteSubmit};
 use sismatic_store::{DynDeviceCatalog, DynDeviceStatus};
 use sismatic_store::{DynReadStore, DynWriteStore};
 use sismatic_store_memory::{MemoryCatalog, MemoryOutbox, MemoryStore};
@@ -111,12 +113,13 @@ pub async fn run(
     let lifecycle: DynLifecycle = Arc::new(store.clone());
     let write: DynWriteStore = Arc::new(store.clone());
 
-    // One object, four capabilities. Only this function knows they are the
+    // One object, five capabilities. Only this function knows they are the
     // same value — the same arrangement the three store ports above already
     // use, and the reason neither side can perform the other's half by
     // accident: the HTTP surface holds a handle that can only append and read,
-    // the relay one that can only drain, the sweeper one that can only prune,
-    // and no type admits another's methods.
+    // the relay one that can drain and reconcile, the poll loops one that can
+    // only reconcile, the sweeper one that can only prune, and no type admits
+    // another's methods.
     //
     // `group_state` is the read-only view of what each device group was last
     // told. It is on the outbox rather than the store because an expectation is
@@ -128,15 +131,16 @@ pub async fn run(
     let log: DynWriteLog = Arc::new(outbox.clone());
     let group_state: DynGroupState = Arc::new(outbox.clone());
     let drain: DynWriteDrain = Arc::new(outbox.clone());
+    let reconcile: DynReconcile = Arc::new(outbox.clone());
 
-    // A sixth handle on the store and a fifth on the outbox, and the only two in
+    // A sixth handle on the store and a sixth on the outbox, and the only two in
     // this function that are not trait objects. They go to the settings adapter,
     // which needs the two verbs no port carries — re-cap the store, re-budget
     // the retries — for settings that no loop reads and that therefore cannot be
     // published down a channel. Concrete rather than narrowed because there is
     // no narrowing to do: this is the composition root reaching an adapter it
     // built, not a handler being handed a capability. See `dynamic`.
-    // A seventh handle on the store and a sixth on the outbox, for the *other*
+    // A seventh handle on the store and a seventh on the outbox, for the *other*
     // adapter that needs verbs no port carries: a device leaving the fleet has a
     // queue to cancel and, depending on `cleanup_on_remove`, reads to drop. Taken
     // before `LiveSettings::new` consumes its own pair.
@@ -236,7 +240,8 @@ pub async fn run(
 
     let intent_relay = sismatic_intent_relay::spawn(
         Arc::clone(&registry),
-        Arc::clone(&drain),
+        drain,
+        Arc::clone(&reconcile),
         sismatic_intent_relay::RelayConfig { poll: wiring.drain },
     );
 
@@ -276,7 +281,7 @@ pub async fn run(
             // writing to, at the cost of nothing: `RUNNING_STATE` is already
             // being polled, and one poll now serves the read side and the
             // write side both.
-            reconciler: Some(drain),
+            reconciler: Some(reconcile),
         },
     );
 
@@ -385,7 +390,8 @@ pub(crate) fn summarize(config: &DeviceConfig) -> DeviceSummary {
 /// the outbox enforces the wire [`ApiBarrier`], because neither crate can see
 /// the other. The match below is wildcard-free, so a third policy is a build
 /// error at this seam rather than a silent mapping onto an existing one — the
-/// same drift sentinel `sismatic_sync::dto` uses for the read direction.
+/// same drift sentinel `sismatic_translate` uses for every device-to-wire
+/// mapping.
 ///
 /// [`ApiBarrier`]: sismatic_api_types::Barrier
 pub(crate) fn summarize_group(config: &GroupConfig) -> GroupSummary {
