@@ -1,7 +1,7 @@
 //! Reads — the central artifact of the read (query) side.
 //!
-//! In the CQRS layout (design note §3) `sismatic-sync` polls devices and writes
-//! rows; `sismatic-http-api` reads those rows and serves them as [`Read`]s.
+//! In the CQRS layout `sismatic-sync`, the projection writer, polls devices and
+//! writes rows; `sismatic-http-api` reads those rows and serves them as [`Read`]s.
 //! A dashboard only ever sees these, never a live device, which is what makes
 //! device load independent of how many frontends are watching.
 

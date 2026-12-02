@@ -31,15 +31,14 @@ use sismatic_core::devices::group::DeviceGroup;
 use sismatic_core::devices::registry::Registry;
 use sismatic_core::protocol::instructions::query::Query;
 use sismatic_core::protocol::{RecordingState, Value};
-use sismatic_store::outbox::{Claim, DynWriteDrain, Outcome, WriteDrain};
-use sismatic_sync::dto;
+use sismatic_store::outbox::{Claim, DynReconcile, DynWriteDrain, Outcome, Reconcile, WriteDrain};
+use sismatic_translate::intent as translate;
+use sismatic_translate::value as dto;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, instrument, warn};
-
-use crate::translate;
 
 /// How often an idle relay task looks for work.
 ///
@@ -103,6 +102,7 @@ pub struct RelayHandle {
     /// not moved.
     registry: Arc<Registry>,
     drain: DynWriteDrain,
+    reconcile: DynReconcile,
     poll: watch::Receiver<Duration>,
 }
 
@@ -148,6 +148,8 @@ impl RelayHandle {
 
         let mut change = RelayChange::default();
 
+        // Principle: diff by identity, not by id: a task is stale when its device id left or its
+        // `uuid` changed, so a reload that kept a device keeps its task and its FIFO order.
         let stale: Vec<String> = self
             .running
             .iter()
@@ -181,6 +183,7 @@ impl RelayHandle {
                 device,
                 Arc::clone(&self.registry),
                 self.drain.clone(),
+                self.reconcile.clone(),
                 self.poll.clone(),
                 cancel.clone(),
             ));
@@ -200,13 +203,21 @@ impl RelayHandle {
     }
 }
 
-pub fn spawn(registry: Arc<Registry>, drain: DynWriteDrain, cfg: RelayConfig) -> RelayHandle {
+pub fn spawn(
+    registry: Arc<Registry>,
+    drain: DynWriteDrain,
+    reconcile: DynReconcile,
+    cfg: RelayConfig,
+) -> RelayHandle {
+    // Think: build the handle empty and let `apply` start the tasks, so startup and a reload
+    // go through the same diff.
     let mut handle = RelayHandle {
         tasks: JoinSet::new(),
         cancel: CancellationToken::new(),
         running: BTreeMap::new(),
         registry,
         drain,
+        reconcile,
         poll: cfg.poll,
     };
     handle.apply();
@@ -239,10 +250,13 @@ async fn relay_loop(
     device: Arc<Device>,
     registry: Arc<Registry>,
     drain: DynWriteDrain,
+    reconcile: DynReconcile,
     mut poll: watch::Receiver<Duration>,
     cancel: CancellationToken,
 ) {
-    recover(&device, drain.as_ref()).await;
+    // Principle: recover before draining: `recover` settles what a previous process left
+    // `InFlight` before the first `claim_next`, so a stranded write is never overtaken.
+    recover(&device, drain.as_ref(), reconcile.as_ref()).await;
 
     // Whether anyone can still publish a rate. A closed channel is a deployment
     // whose rate was decided once, not a failure — see `fixed`.
@@ -270,7 +284,7 @@ async fn relay_loop(
                     // Drain the whole queue rather than one per tick, so a burst of
                     // six metadata writes plus a start does not take seven ticks.
                     while !cancel.is_cancelled()
-                        && dispatch_one(&device, &registry, drain.as_ref()).await {}
+                        && dispatch_one(&device, &registry, drain.as_ref(), reconcile.as_ref()).await {}
                 }
             }
         }
@@ -280,13 +294,20 @@ async fn relay_loop(
 
 /// Claim whatever is next for this device, run it, settle it. Returns whether
 /// there was work, so the caller knows whether to look again immediately.
-async fn dispatch_one(device: &Device, registry: &Registry, drain: &dyn WriteDrain) -> bool {
+async fn dispatch_one(
+    device: &Device,
+    registry: &Registry,
+    drain: &dyn WriteDrain,
+    reconcile: &dyn Reconcile,
+) -> bool {
+    // Principle: single consumer per batch (Aggregator, Hohpe and Woolf): only the task whose
+    // `claim_next` returns `Claim::Batch` runs the batch; the others found nothing to claim.
     let Ok(Some(claim)) = drain.claim_next(device.id().to_string(), now()).await else {
         return false;
     };
 
     match claim {
-        Claim::One(record) => dispatch_alone(device, drain, record).await,
+        Claim::One(record) => dispatch_alone(device, drain, reconcile, record).await,
         // This task completed the barrier, so it owns the whole batch. Every
         // other member's loop found its row already claimed and moved on.
         Claim::Batch { id, records } => dispatch_batch(registry, drain, &id, records).await,
@@ -295,7 +316,14 @@ async fn dispatch_one(device: &Device, registry: &Registry, drain: &dyn WriteDra
 }
 
 /// One write against one device.
-async fn dispatch_alone(device: &Device, drain: &dyn WriteDrain, record: WriteRecord) {
+async fn dispatch_alone(
+    device: &Device,
+    drain: &dyn WriteDrain,
+    reconcile: &dyn Reconcile,
+    record: WriteRecord,
+) {
+    // Principle: check the precondition at the device, not only at admission: a metadata write
+    // or reboot re-reads `RUNNING_STATE` first, because the front panel may have started a take.
     // The two places a stale desired recording state can still do damage: a
     // recording started from the front panel between admission and now. Re-read
     // the device before a metadata write or a reboot, and only before those —
@@ -303,7 +331,7 @@ async fn dispatch_alone(device: &Device, drain: &dyn WriteDrain, record: WriteRe
     // change to one. For a reboot the stake is higher than a sealed register:
     // the take itself would end.
     if matches!(record.intent, Intent::SetMetadata { .. } | Intent::Reboot)
-        && let Some(state) = observe_state(device, drain).await
+        && let Some(state) = observe_state(device, reconcile).await
         && state.is_recording()
     {
         let reason = "a recording was in progress when this write reached the device";
@@ -343,6 +371,8 @@ async fn dispatch_batch(
     batch: &BatchId,
     records: Vec<WriteRecord>,
 ) {
+    // Think: translate once from the first record, since every row came from one request,
+    // then settle each member by its own result so a partial failure stays per member.
     let Some(first) = records.first() else {
         return;
     };
@@ -432,6 +462,8 @@ async fn settle_all(
 /// Record one outcome, warning about the failure and about a failure to record
 /// it — two different problems that would otherwise share a line.
 async fn report(drain: &dyn WriteDrain, id: WriteId, outcome: Outcome) {
+    // Think: two warnings on purpose: one for the failed write, one for a failure to record
+    // the outcome, so the two problems never share a log line.
     if let Outcome::Failed(ref reason) = outcome {
         warn!(write = %id, reason, "write failed");
     }
@@ -462,7 +494,9 @@ async fn report(drain: &dyn WriteDrain, id: WriteId, outcome: Outcome) {
 /// spends one unit of the retry budget rather than looping across restarts
 /// forever. A write whose budget is exhausted lands in the dead-letter state
 /// instead, where an operator can see it.
-async fn recover(device: &Device, drain: &dyn WriteDrain) {
+async fn recover(device: &Device, drain: &dyn WriteDrain, reconcile: &dyn Reconcile) {
+    // Principle: at-most-once effect (idempotence by intent): writes that are safe to repeat are
+    // replayed, lifecycle verbs are settled from one read of the device, and a reboot is failed.
     let Ok(stranded) = drain.in_flight(device.id().to_string()).await else {
         warn!("could not read the writes left in flight by a previous process");
         return;
@@ -477,7 +511,7 @@ async fn recover(device: &Device, drain: &dyn WriteDrain) {
 
     // One exchange for the whole batch: every decision below reads the same
     // state, and asking once per record would be the same question repeated.
-    let observed = observe_state(device, drain).await;
+    let observed = observe_state(device, reconcile).await;
 
     for record in stranded {
         let outcome = match (&record.intent, observed) {
@@ -525,11 +559,13 @@ async fn recover(device: &Device, drain: &dyn WriteDrain) {
 
 /// Ask the device what it is doing and fold the answer into the desired
 /// recording state.
-async fn observe_state(device: &Device, drain: &dyn WriteDrain) -> Option<RecordingState> {
+async fn observe_state(device: &Device, reconcile: &dyn Reconcile) -> Option<RecordingState> {
+    // Think: fold every successful read into the desired state through `Reconcile`, and ignore
+    // a failure to fold, since the caller acts on the returned state either way.
     let value = device.run(&Query::RunningState.instruction()).await.ok()?;
     let state = value.as_state()?;
-    let _ = drain
-        .observe(device.id().to_string(), dto::state_to_dto(state))
+    let _ = reconcile
+        .reconcile(device.id().to_string(), dto::state_to_dto(state))
         .await;
     Some(state)
 }
@@ -583,10 +619,13 @@ mod tests {
             vec![],
             connector,
         ));
-        let drain: DynWriteDrain = Arc::new(MemoryOutbox::with_max_attempts(1));
+        let outbox = Arc::new(MemoryOutbox::with_max_attempts(1));
+        let drain: DynWriteDrain = outbox.clone();
+        let reconcile: DynReconcile = outbox;
         let handle = spawn(
             Arc::clone(&registry),
             drain,
+            reconcile,
             RelayConfig {
                 poll: fixed(Duration::from_secs(3600)),
             },
@@ -603,6 +642,10 @@ mod tests {
     }
 
     /// Submit a reboot to an idle `device` and claim it, as the relay would.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the test submits the write the HTTP side would; the relay itself may not"
+    )]
     async fn claimed_reboot(outbox: &MemoryOutbox, device: &str) -> WriteRecord {
         use sismatic_store::outbox::{Submission, WriteSubmit};
         outbox
@@ -624,6 +667,10 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the test reads the write log the HTTP side reads; the relay itself may not"
+    )]
     async fn status(outbox: &MemoryOutbox) -> sismatic_api_types::WriteStatus {
         use sismatic_store::outbox::WriteLog;
         outbox.write("reboot".into()).await.unwrap().unwrap().status
@@ -638,7 +685,7 @@ mod tests {
 
         // Every exchange answers "recording", including the one a reboot would
         // be: had it been sent, its parser would never have matched.
-        dispatch_alone(&answering("dev", "1\r\n"), &outbox, record).await;
+        dispatch_alone(&answering("dev", "1\r\n"), &outbox, &outbox, record).await;
 
         assert_eq!(
             status(&outbox).await,
@@ -655,7 +702,7 @@ mod tests {
         let outbox = MemoryOutbox::with_max_attempts(3).with_backoff(Duration::ZERO);
         claimed_reboot(&outbox, "dev").await;
 
-        recover(&answering("dev", "0\r\n"), &outbox).await;
+        recover(&answering("dev", "0\r\n"), &outbox, &outbox).await;
 
         assert!(
             matches!(

@@ -99,6 +99,8 @@ impl From<WriteError> for ApiError {
 /// meets `api-types`, for the same reason the two above do.
 impl From<SubmitError> for ApiError {
     fn from(e: SubmitError) -> Self {
+        // Principle: errors partitioned by fault (whose fault it is): `Rejected` blames the caller
+        // and gets a rejection code; `Malformed` and `Backend` are ours and map to `Internal`.
         match e {
             SubmitError::Rejected {
                 device,
@@ -139,6 +141,8 @@ impl From<SubmitError> for ApiError {
 /// *observed* [`RecordingState`](sismatic_api_types::RecordingState): the two
 /// vocabularies overlap on "paused" and must not be confused.
 const fn desired_state_name(desired: DesiredRecordingState) -> &'static str {
+    // Think: spell each state as its `Serialize` impl does, so the message and the
+    // `GET .../recording` body use the same word.
     match desired {
         DesiredRecordingState::Idle => "idle",
         DesiredRecordingState::Recording => "recording",

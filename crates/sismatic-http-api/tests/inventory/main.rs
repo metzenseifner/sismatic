@@ -21,6 +21,11 @@
 //! [`devices`] covers `/v1/inventory/devices…` and [`groups`] covers
 //! `/v1/inventory/groups…`, both against `handlers::devices`.
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "the tests seed the store through `WriteStore`, standing in for sismatic-sync; the crate itself may not name it (see its clippy.toml)"
+)]
+
 use std::sync::Arc;
 
 use sismatic_api_types::{ConnectionStatus, DeviceSummary, Read, ReadValue, Timestamp};

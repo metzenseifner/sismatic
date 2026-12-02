@@ -6,6 +6,12 @@
 
     crane.url = "github:ipetkov/crane";
 
+    # The documentation build (docs/flake.nix), on this flake's nixpkgs.
+    docs = {
+      url = "path:./docs";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Toolchain version lives in rust-toolchain.toml; refresh what is
     # available with `nix flake update rust-overlay`.
     rust-overlay = {
@@ -27,10 +33,13 @@
       crane,
       rust-overlay,
       advisory-db,
+      docs,
       ...
     }:
     let
       inherit (nixpkgs) lib;
+      # The docs input under a name no per-system binding shadows (the `docs` app).
+      docsFlake = docs;
 
       systems = lib.systems.flakeExposed;
 
@@ -150,17 +159,22 @@
           #   server_configuration.yaml  shipped config; a test checks it still loads
           #   container_*.yaml           image configs; `shipped_config_check` loads them
           # The http-ui frontend is excluded on purpose so UI edits cannot invalidate
-          # `cargoArtifacts`; it reaches Rust only via `httpUi`.
+          # `cargoArtifacts`; it reaches Rust only via `httpUi`. So is docs/, whose
+          # TOML files (inputs of the guides' evidence) would otherwise pass
+          # `filterCargoSources` and rebuild every crate on a documentation edit.
           src = lib.cleanSourceWith {
             src = ./.;
             filter =
               path: type:
-              (craneLib.filterCargoSources path type)
-              || (lib.hasInfix "/python/" path)
-              || (lib.hasInfix "/tests/fixtures/" path)
-              || (lib.hasSuffix "/server_configuration.yaml" path)
-              || (lib.hasSuffix "/container_configuration.yaml" path)
-              || (lib.hasSuffix "/container_devices.yaml" path);
+              !(lib.hasPrefix "${toString ./.}/docs" path)
+              && (
+                (craneLib.filterCargoSources path type)
+                || (lib.hasInfix "/python/" path)
+                || (lib.hasInfix "/tests/fixtures/" path)
+                || (lib.hasSuffix "/server_configuration.yaml" path)
+                || (lib.hasSuffix "/container_configuration.yaml" path)
+                || (lib.hasSuffix "/container_devices.yaml" path)
+              );
           };
 
           # Shared by every workspace member.
@@ -330,6 +344,45 @@
           '';
 
           # Data the pipeline enumerates; `legacyPackages` allows plain attrsets.
+          # The documentation (docs/flake.nix): the guides as a PDF and as
+          # MkDocs pages, built from Markdown, with every quoted line, number
+          # and tool output taken from this repository by the build.
+          docsBuild = docsFlake.lib.mkDocs {
+            inherit pkgs;
+            # The files the guides quote, and no other: an edit elsewhere does
+            # not rebuild the documentation. A quote of a file missing here
+            # fails the docs build, and so does a file here that nothing quotes.
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./deny.toml
+                ./flake.nix
+                ./nix/dependency-graph/default.nix
+                ./nix/dependency-graph/lib.nix
+                ./crates/sismatic-store/src/outbox.rs
+                ./crates/sismatic-store-memory/src/outbox.rs
+                ./crates/sismatic-sync/clippy.toml
+                ./crates/sismatic-sync/src/driver.rs
+                ./docs/units/architecture/evidence/deny-only.toml
+              ];
+            };
+            # The repository for what the evidence reads while evaluating
+            # (docs/units/architecture/evidence/default.nix says why).
+            repo = ./.;
+            # The guides' clippy, cargo-deny and cargo runs build on these.
+            workspace = {
+              inherit
+                src
+                craneLib
+                commonArgs
+                cargoArtifacts
+                ;
+            };
+            rootValues.crane-rev = builtins.substring 0 7 crane.rev;
+            revision = self.shortRev or self.dirtyShortRev or "unknown";
+          };
+
           legacyPackages.ci = {
             inherit containerArches;
             registries = lib.mapAttrsToList (name: r: {
@@ -1115,6 +1168,36 @@
             ps.black
           ]);
 
+          # The site as `nix run .#docs` builds it, built in the sandbox: no
+          # MkDocs warning (--strict), and nothing loaded from a third party
+          # (docs/kit/site/check-requests.py).
+          docsSiteCheck =
+            pkgs.runCommand "docs-site"
+              {
+                nativeBuildInputs = [ docsEnv ];
+                src = lib.fileset.toSource {
+                  root = ./.;
+                  fileset = lib.fileset.unions [
+                    ./mkdocs.yml
+                    ./docs/index.md
+                    ./docs/deployment.md
+                    ./docs/reference.md
+                    ./docs/container-docs.md
+                    ./docs/fleet_overview.png
+                    ./docs/kit/site
+                    ./crates/sismatic-python-sdk/python
+                  ];
+                };
+              }
+              ''
+                cp -r $src work && chmod -R u+w work && cd work
+                install -m644 ${envReference} docs/env-reference.md
+                cp -r --no-preserve=mode ${docsBuild.site}/. docs/
+                mkdocs build --strict --site-dir $TMPDIR/site
+                python3 docs/kit/site/check-requests.py $TMPDIR/site
+                touch $out
+              '';
+
           # `nix run .#docs [-- serve]`: build into ./site or serve. Reads the
           # committed `__init__.pyi` stub statically; no compiled extension needed.
           docs = pkgs.writeShellApplication {
@@ -1124,6 +1207,10 @@
               # Generated env table, included by docs/deployment.md (`--8<--`).
               # Gitignored; mkdocs already requires cwd to be the repo root.
               install -m644 ${envReference} docs/env-reference.md
+              # The guides' pages, figures, stylesheet and MathJax, generated by
+              # docs/flake.nix; gitignored, like the env table.
+              rm -rf docs/architecture docs/stylesheets docs/javascripts
+              cp -r --no-preserve=mode ${docsBuild.site}/. docs/
 
               if [ "$#" -eq 0 ]; then
                 exec mkdocs build
@@ -1239,7 +1326,8 @@
           };
 
           # Bound locally so the devShell can use it without self.checks.
-          checks = {
+          checks = docsBuild.checks // {
+            docs-site = docsSiteCheck;
             # Building is the check. Not `serverRelease`: it needs the musl
             # toolchain, and CI's release matrix builds it.
             inherit cli server;
@@ -1513,7 +1601,9 @@
                 memberManifest = m: builtins.fromTOML (builtins.readFile (./. + "/${m}/Cargo.toml"));
 
                 # A member's dev-dependency on itself, under any table or rename.
-                isSelf = m: name: dep: (if builtins.isAttrs dep then dep.package or name else name) == (memberManifest m).package.name;
+                isSelf =
+                  m: name: dep:
+                  (if builtins.isAttrs dep then dep.package or name else name) == (memberManifest m).package.name;
 
                 deps =
                   depsIn "Cargo.toml" (cargoToml.workspace.dependencies or { })
@@ -1595,6 +1685,15 @@
               '';
               pkgs.runCommand "internal-dep-versions-ok" { } "touch $out";
 
+            # The workspace's architecture, declared in Cargo.toml under
+            # [workspace.metadata.architecture]: which kind of crate may depend on
+            # which, what must stay unreachable, the stable-dependencies principle,
+            # and the store ports each crate may name (through its clippy.toml).
+            dependency-graph = import ./nix/dependency-graph {
+              inherit lib pkgs;
+              root = ./.;
+            };
+
             # Security advisories against the pinned advisory-db input.
             # Update with: nix flake update advisory-db
             audit = craneLib.cargoAudit {
@@ -1670,6 +1769,10 @@
             # Env surface read off `RawServerConfig`; available on every system.
             env-schema = envSchema;
             env-reference = envReference;
+
+            # The architecture guide: the PDF, and the LaTeX it is set from.
+            architecture-pdf = docsBuild.pdf;
+            architecture-tex = docsBuild.tex;
 
             # `nix build .#container-docs` -> result/<registry>.md. Ungated: needs no image.
             container-docs = containerOverviews;

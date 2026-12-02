@@ -6,7 +6,6 @@
 //! what keeps every front-end free of a compile path to `sismatic-core`.
 
 pub mod relay;
-mod translate;
 
 // Re-exported at the root so the composition root spells
 // `sismatic_intent_relay::spawn(..)` rather than naming the module. `relay`

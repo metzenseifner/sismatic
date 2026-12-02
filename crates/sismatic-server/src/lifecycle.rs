@@ -86,6 +86,8 @@ impl Retention {
     /// is the caller's, and everything about *what* it deletes is the store's.
     #[must_use]
     pub fn cutoff(&self, now: DateTime<Utc>) -> Option<Timestamp> {
+        // Think: an age that reaches before the calendar starts yields `None`, which means keep
+        // everything, rather than a negative year that sorts wrongly as text.
         match self {
             Retention::Forever => None,
             // An underflow means the window reaches further back than the
@@ -110,6 +112,7 @@ fn stamp(at: DateTime<Utc>) -> Timestamp {
 /// "what did it decide `retain` was" without them re-deriving it from seconds.
 impl fmt::Display for Retention {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Think: the log spelling: `forever`, a humantime duration, or `since` and the instant.
         match self {
             Retention::Forever => f.write_str("forever"),
             Retention::Age(age) => write!(f, "{}", humantime::format_duration(*age)),
@@ -134,12 +137,15 @@ pub(crate) const FOREVER: &str = "forever";
 /// needs here is which of the three forms their text failed to be.
 impl<'de> Deserialize<'de> for Retention {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Principle: parse, do not validate (Alexis King): text becomes a `Retention` here, once,
+        // and a zero window is refused by `finite` rather than checked later.
         struct RetentionVisitor;
 
         impl de::Visitor<'_> for RetentionVisitor {
             type Value = Retention;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                // Think: one example per accepted family, so the error names every spelling.
                 f.write_str(
                     "a duration (30d, 2 weeks, 1h 30min), an instant \
                      (2026-01-01T00:00:00Z, 2026-01-01), or 'forever'",
@@ -147,6 +153,8 @@ impl<'de> Deserialize<'de> for Retention {
             }
 
             fn visit_str<E: de::Error>(self, text: &str) -> Result<Retention, E> {
+                // Think: duration, then instant; the vocabularies are disjoint, so the order
+                // only picks which error leads, and the message carries both.
                 let text = text.trim();
                 if text.eq_ignore_ascii_case(FOREVER) {
                     return Ok(Retention::Forever);
@@ -198,6 +206,8 @@ impl<'de> Deserialize<'de> for Retention {
 /// why this one declares no properties.
 impl PartialSchema for Retention {
     fn schema() -> RefOr<Schema> {
+        // Think: describe the same spellings `expecting` lists, plus the integer form `visit_u64`
+        // accepts.
         crate::configuration::spellings(
             &[Type::String, Type::Integer],
             "a duration (30d, 2 weeks, 1h 30min), an instant \
@@ -219,6 +229,8 @@ impl ToSchema for Retention {}
 /// an error naming both spellings rather than a coin flip an operator discovers
 /// from a memory graph a week later.
 fn finite<E: de::Error>(age: Duration) -> Result<Retention, E> {
+    // Principle: make illegal states unrepresentable: a zero `Age` is refused here, so
+    // `Retention::Age` never holds a window that could mean either nothing or everything.
     if age.is_zero() {
         return Err(E::custom(
             "a zero retention window is ambiguous: write 'forever' to keep \
@@ -310,6 +322,8 @@ async fn sweep_loop(
     mut policy: watch::Receiver<StoreConfig>,
     cancel: CancellationToken,
 ) {
+    // Think: `seen_evicted` lives outside `'repace`, so a re-paced sweeper reports eviction
+    // since the last tick, not since the process started.
     // What the budget's cumulative counter read at the last tick, so this loop
     // can report the *delta* — what eviction did during this interval — rather
     // than a total that would go on being alarming long after the burst that
@@ -360,6 +374,8 @@ async fn sweep_loop(
 /// thing to the loop above: a disabled sweep still has to wait on the other two
 /// branches, and a `select!` whose every branch is disabled panics.
 async fn tick(ticker: Option<&mut tokio::time::Interval>) {
+    // Think: no ticker means a future that never resolves, so `select!` waits on cancel and
+    // policy changes alone when cleanup is off.
     match ticker {
         Some(ticker) => {
             ticker.tick().await;
@@ -375,6 +391,7 @@ async fn tick(ticker: Option<&mut tokio::time::Interval>) {
 /// is a state a deployment can sit in for months, and the one line saying so
 /// would otherwise be a startup message nobody has scrolled back to.
 fn announce_policy(policy: &StoreConfig) {
+    // Think: `warn` when cleanup is off, because the memory budget then bounds history alone.
     match policy.cleanup {
         None => warn!(
             retain = %policy.retain,
@@ -395,6 +412,8 @@ fn announce_policy(policy: &StoreConfig) {
 /// that pruned nothing is the one an operator watching a budget most needs to
 /// see.
 async fn sweep(store: &dyn Lifecycle, retain: &Retention, seen_evicted: &mut u64) {
+    // Think: a failed prune is logged and the usage report still runs, since the budget keeps
+    // bounding the store until the next tick.
     if let Some(cutoff) = retain.cutoff(Utc::now()) {
         match store.prune(cutoff.clone()).await {
             Ok(swept) if swept.entries > 0 => info!(
@@ -446,6 +465,8 @@ enum Report {
 }
 
 fn report(usage: &Usage, seen_evicted: u64) -> Report {
+    // Principle: functional core, imperative shell: `report` decides from `Usage` alone and
+    // `announce` logs, so the decision is tested without a subscriber.
     if usage.over_budget() {
         Report::OverBudget
     } else if usage.evicted > seen_evicted {
@@ -459,6 +480,8 @@ fn report(usage: &Usage, seen_evicted: u64) -> Report {
 
 /// Emit what [`report`] decided, with the reading that produced it.
 fn announce(report: Report, usage: &Usage) {
+    // Think: each warning names the setting to change (`store.max_memory`, `store.retain`), so
+    // the operator reading it knows what to change.
     match report {
         Report::Quiet => debug!(bytes = usage.bytes, entries = usage.entries, "store swept"),
         Report::Evicting { entries } => warn!(

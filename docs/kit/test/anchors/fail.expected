@@ -1,0 +1,8 @@
+anchor: missing.nix: not in the docs build's src (add it to the fileset that feeds lib.mkDocs)
+anchor: sample.nix: an anchored code block must be empty in the source
+anchor: sample.nix: before "nothing" matches 0 lines after start
+anchor: sample.nix: does not contain the quoted "epsilon"
+anchor: sample.nix: end "a" matches 4 lines after start
+anchor: sample.nix: start "# Nowhere" matches 0 lines
+anchor: sample.nix: start "= [" matches 2 lines
+anchor: sample.nix:2–4: tint-kind token "alpha" occurs 2 times in its block

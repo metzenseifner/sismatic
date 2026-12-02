@@ -1,0 +1,37 @@
+# Experiment D of the architecture guide (section "A simpler way: cargo-deny
+# alone"): the workspace's direct-edge rules written as cargo-deny bans with
+# `wrappers`. The docs build inserts the entries of `deny` at the top of
+# `[bans] deny` in a copy of deny.toml and runs `cargo deny check bans` on the
+# D runs.
+# `sismatic-core` lists itself: its dev-dependency on itself (for the
+# `testing` feature) counts as a direct parent to cargo-deny.
+deny = [
+  { crate = "sismatic-core", wrappers = [
+    "sismatic-core",
+    "sismatic-sync",
+    "sismatic-intent-relay",
+    "sismatic-translate",
+    "sismatic-server",
+    "sismatic-cli",
+    "sismatic-python-sdk",
+  ], reason = "only the device side, the root and the two front-ends dial devices" },
+  { crate = "sismatic-translate", wrappers = [
+    "sismatic-sync",
+    "sismatic-intent-relay",
+    "sismatic-server",
+  ], reason = "mapping is for the device side" },
+  { crate = "sismatic-sync", wrappers = [
+    "sismatic-server",
+  ], reason = "workers are peers; only the root wires them" },
+  { crate = "sismatic-intent-relay", wrappers = [
+    "sismatic-server",
+  ], reason = "workers are peers; only the root wires them" },
+  { crate = "sismatic-store-memory", wrappers = [
+    "sismatic-server",
+    "sismatic-http-api",
+    "sismatic-intent-relay",
+  ], reason = "only the root wires the adapter; tests may use it" },
+  { crate = "sismatic-http-api", wrappers = [
+    "sismatic-server",
+  ], reason = "only the root serves HTTP" },
+]

@@ -110,6 +110,8 @@ pub fn get_configuration_with_env(
     path: impl AsRef<Path>,
     env: EnvSource,
 ) -> Result<ServerConfig, ConfigError> {
+    // Principle: functional core, imperative shell: `raw_config` does the I/O and
+    // `resolve_config` is pure, so resolution is tested without files or a process environment.
     let path = path.as_ref();
     Ok(resolve_config(
         base_dir(path),
@@ -135,6 +137,8 @@ pub struct IntentRelayConfig {
 /// The environment as a config source: every key of [`RawServerConfig`],
 /// addressable as `SISMATIC_SERVER__` + its path.
 pub fn env_source() -> EnvSource {
+    // Think: `ignore_empty` reads `VAR=` as unset, and `try_parsing` is on because it alone
+    // enables `list_separator`.
     EnvSource(with_list_keys(
         config::Environment::with_prefix(ENV_PREFIX)
             // separator of namespace prefix from the variable name
@@ -206,6 +210,8 @@ fn raw_config(
     file: impl config::Source + Send + Sync + 'static,
     env: EnvSource,
 ) -> Result<RawServerConfig, ConfigError> {
+    // Principle: layered configuration (12-factor): the file is added first and the
+    // environment second, so an environment variable overrides the same key in the file.
     config::Config::builder()
         // Abstracts support for multiple server config file formats
         .add_source(file)
@@ -221,6 +227,8 @@ fn base_dir(config_path: &Path) -> &Path {
 
 /// Fold `[defaults]` and the built-in defaults into a fully-resolved config.
 pub fn resolve_config(base: &Path, raw: RawServerConfig) -> ServerConfig {
+    // Principle: precedence in one place: each key reads its section, then `[defaults]` where
+    // that layer has the key, then the built-in constant.
     let defaults = raw.defaults;
     let intent_relay = raw.intent_relay.unwrap_or_default();
     let sync = raw.sync.unwrap_or_default();
@@ -357,6 +365,8 @@ fn handle_interval(secs: u64) -> Option<Duration> {
 /// claim. Doing it in one pass would make the result depend on where in the list
 /// the `"*"` happens to sit.
 fn resolve_fields(raw: Vec<RawField>, default_interval: Option<Duration>) -> Vec<FieldConfig> {
+    // Think: canonicalize every name first, so two spellings of one field collapse into one
+    // entry before duplicates are suppressed.
     // Pass 0: every name in the spelling the rest of the system uses. `core`
     // accepts a field case-insensitively, reads `-` as `_`, and carries genuine
     // synonyms — `STREAM_NAME_1` for `STREAM_1_NAME` — so without this the
@@ -440,6 +450,8 @@ fn resolve_fields(raw: Vec<RawField>, default_interval: Option<Duration>) -> Vec
 /// [`RawField::is_wildcard`] working on the way out of [`resolve_fields`]'s
 /// first pass.
 fn canonical_name(name: &str) -> String {
+    // Think: a name `Query` does not know is returned as written, so the poll loop that refuses
+    // it reports the text the operator typed.
     if name == ALL_FIELDS {
         return name.to_owned();
     }
@@ -628,6 +640,8 @@ const UNLIMITED: &str = "unlimited";
 /// gives an operator who gets it wrong, so the documentation and the error
 /// message are one string.
 pub(crate) fn spellings(types: &[Type], description: &str) -> RefOr<Schema> {
+    // Think: one helper for every multi-type setting, so the schema's `type` array and its
+    // description are written once per type.
     ObjectBuilder::new()
         .schema_type(SchemaType::Array(types.to_vec()))
         .description(Some(description.to_owned()))
@@ -636,6 +650,8 @@ pub(crate) fn spellings(types: &[Type], description: &str) -> RefOr<Schema> {
 
 impl<'de> Deserialize<'de> for RawDuration {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Think: `never` maps to `Duration::ZERO`, the sentinel `handle_cleanup` turns into `None`,
+        // and an integer is read as seconds.
         struct DurationVisitor;
 
         impl de::Visitor<'_> for DurationVisitor {
@@ -646,6 +662,7 @@ impl<'de> Deserialize<'de> for RawDuration {
             }
 
             fn visit_str<E: de::Error>(self, text: &str) -> Result<RawDuration, E> {
+                // Think: match `never` first, since `units::duration` rejects it.
                 if text.trim().eq_ignore_ascii_case(NEVER) {
                     return Ok(RawDuration(Duration::ZERO));
                 }
@@ -669,6 +686,8 @@ impl<'de> Deserialize<'de> for RawDuration {
 
 impl PartialSchema for RawDuration {
     fn schema() -> RefOr<Schema> {
+        // Think: describe the two accepted input types with the same text `expecting` reports, so
+        // the schema and the error message agree.
         spellings(
             &[Type::String, Type::Integer],
             "a duration such as 5min, 1h 30min, a number of seconds, or 'never'",
@@ -680,6 +699,8 @@ impl ToSchema for RawDuration {}
 
 impl<'de> Deserialize<'de> for RawBytes {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Think: `unlimited` maps to `0`, the sentinel `handle_budget` turns into `None`, and an
+        // integer is read as bytes.
         struct BytesVisitor;
 
         impl de::Visitor<'_> for BytesVisitor {
@@ -690,6 +711,7 @@ impl<'de> Deserialize<'de> for RawBytes {
             }
 
             fn visit_str<E: de::Error>(self, text: &str) -> Result<RawBytes, E> {
+                // Think: match `unlimited` first, since `units::bytes` rejects it.
                 if text.trim().eq_ignore_ascii_case(UNLIMITED) {
                     return Ok(RawBytes(0));
                 }
@@ -713,6 +735,8 @@ impl<'de> Deserialize<'de> for RawBytes {
 
 impl PartialSchema for RawBytes {
     fn schema() -> RefOr<Schema> {
+        // Think: describe the two accepted input types with the same text `expecting` reports, so
+        // the schema and the error message agree.
         spellings(
             &[Type::String, Type::Integer],
             "a size such as 512MiB, 2GB, a number of bytes, or 'unlimited'",
@@ -750,6 +774,7 @@ pub struct RawField {
 impl RawField {
     /// A field that inherits whatever interval the layers below it resolve to.
     fn named(name: &str) -> Self {
+        // Think: `interval_secs: None` means inherit, so a bare name takes the default interval.
         Self {
             name: name.to_owned(),
             interval_secs: None,
@@ -780,6 +805,8 @@ impl<'de> Deserialize<'de> for RawField {
     where
         D: serde::Deserializer<'de>,
     {
+        // Think: accept a bare string or a table, and parse the table through `RawFieldTable`, so
+        // an unknown key in it is still refused by `deny_unknown_fields`.
         struct FieldVisitor;
 
         impl<'de> de::Visitor<'de> for FieldVisitor {
@@ -794,6 +821,7 @@ impl<'de> Deserialize<'de> for RawField {
             }
 
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<RawField, A::Error> {
+                // Think: hand the map to `RawFieldTable`, reusing serde's checks.
                 let table = RawFieldTable::deserialize(MapAccessDeserializer::new(map))?;
                 Ok(RawField {
                     name: table.name,
@@ -808,6 +836,8 @@ impl<'de> Deserialize<'de> for RawField {
 
 impl PartialSchema for RawField {
     fn schema() -> RefOr<Schema> {
+        // Think: describe the two accepted input types with the same text `expecting` reports, so
+        // the schema and the error message agree.
         spellings(
             &[Type::String, Type::Object],
             "a field name, or a table with `name` and an optional `interval_secs`",
@@ -860,6 +890,8 @@ impl ServerConfig {
     /// [the module docs](self#relative-paths).
     #[must_use]
     pub fn with_overrides(self, overrides: Overrides) -> Self {
+        // Principle: command line over file (layered configuration): only the three flags in
+        // `Overrides` replace values; every other section passes through unchanged.
         Self {
             inventory: InventoryConfig {
                 config_path: overrides
@@ -1035,6 +1067,8 @@ impl std::error::Error for PatchError {}
 /// file goes through. `settings_round_trip` pins that.
 #[must_use]
 pub fn document(cfg: &ServerConfig) -> ConfigDocument {
+    // Principle: round trip (`patched(cfg, document(cfg))` is a no-op): every interval is written
+    // out, never omitted, because an omitted one would mean "inherit" on the way back.
     ConfigDocument {
         sync: SyncSettings {
             interval_secs: secs(cfg.sync.default_interval),
@@ -1098,6 +1132,8 @@ fn secs(interval: Option<Duration>) -> u64 {
 /// and not something the parser accepts. This is the wire, where the only
 /// property that matters is that what comes out goes back in.
 fn render_retention(retain: &Retention) -> String {
+    // Think: render each `Retention` case in a spelling its `Deserialize` accepts, so the
+    // document parses back to the same value.
     match retain {
         Retention::Forever => FOREVER.to_owned(),
         Retention::Age(age) => humantime::format_duration(*age).to_string(),
@@ -1119,6 +1155,8 @@ fn render_retention(retain: &Retention) -> String {
 /// that cannot change while the process runs, named with what it is and what was
 /// asked for.
 pub fn patched(current: &ServerConfig, patch: &ConfigPatch) -> Result<ServerConfig, PatchError> {
+    // Principle: validate before change: a patch that moves a fixed setting is refused before
+    // any other section is read, so a refused patch changes nothing.
     // The fixed settings first, so a patch that names one is refused before
     // anything else in it is read. Naming one at the value it already has is not
     // a change — which is what lets a whole document be sent back unaltered, and
@@ -1181,6 +1219,8 @@ pub fn patched(current: &ServerConfig, patch: &ConfigPatch) -> Result<ServerConf
 /// The relay half of [`patched`]. Infallible — both keys are already numbers by
 /// the time serde has parsed the body, so there is nothing here to read wrong.
 fn patched_relay(current: &IntentRelayConfig, patch: Option<&RelayPatch>) -> IntentRelayConfig {
+    // Think: an absent section keeps the current relay config, and each present key goes
+    // through the same clamp as the file (`handle_poll`, `effective_attempts`).
     let Some(patch) = patch else {
         return current.clone();
     };
@@ -1199,6 +1239,8 @@ fn patched_relay(current: &IntentRelayConfig, patch: Option<&RelayPatch>) -> Int
 /// patched schedule and a parsed one are folded by one function — wildcard,
 /// duplicate handling, inheritance and all.
 fn patched_sync(current: &SyncConfig, patch: Option<&SyncPatch>) -> Result<SyncConfig, PatchError> {
+    // Principle: one resolution path: a patched schedule goes through `resolve_fields`, the
+    // same function the file uses, so the two cannot disagree on a field.
     // A section naming neither key is a section that says nothing, and it is
     // what `{"sync":{}}` is. Kept distinct from an absent section only so the
     // clone below is the one obvious answer to both.
@@ -1254,6 +1296,8 @@ fn patched_sync(current: &SyncConfig, patch: Option<&SyncPatch>) -> Result<SyncC
 /// spelling on both paths, so an accepted synonym comes back as the name
 /// `GET /v1/reads` publishes without this function having a second opinion.
 fn known(name: &str) -> Result<(), PatchError> {
+    // Think: accept `*` or any name `Query` parses, and name `GET /v1/reads` in the refusal so
+    // the caller can find the valid names.
     if name == ALL_FIELDS || Query::from_str(name).is_ok() {
         return Ok(());
     }
@@ -1269,6 +1313,8 @@ fn patched_store(
     current: &StoreConfig,
     patch: Option<&StorePatch>,
 ) -> Result<StoreConfig, PatchError> {
+    // Think: each present key is parsed by the type the file uses for it (`Retention`,
+    // `RawDuration`, `RawBytes`), so a patch accepts the same spellings as the file.
     let Some(patch) = patch else {
         return Ok(current.clone());
     };

@@ -1,0 +1,25 @@
+[package]
+name = "sismatic-translate"
+description = "Pure mappings between the device model (sismatic-core) and the wire contract (sismatic-api-types)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# No `publish = false` here, deliberately: sismatic-sync, sismatic-intent-relay
+# and sismatic-server depend on this crate, and an unpublishable dependency of a
+# publishable member breaks release-plz's packaging pass (the "publishable
+# dependency" rule in release-plz.toml). Publication is already off
+# workspace-wide there.
+
+[dependencies]
+# The two models this crate maps between, and nothing that performs an effect:
+# no transport feature on core, no tokio, no store, no clock. Every function
+# here is pure and total, so a caller that only needs a mapping does not inherit
+# a runtime.
+sismatic-api-types.workspace = true
+sismatic-core.workspace = true
+
+# Renders a recording event's unattested `extra` keys back to JSON text for the
+# DTO, which carries them as text so `api-types` can keep `serde` as its only
+# dependency.
+serde_json.workspace = true
