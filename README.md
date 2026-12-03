@@ -141,6 +141,17 @@ http:
 $ sismatic-server -c configuration.yaml
 ```
 
+or in an OCI container
+
+```
+docker|podman run --rm -p 8080:8080 \
+  -e SISMATIC_SERVER__INVENTORY__CONFIG_PATH=/etc/sismatic/inventory.yaml \
+  -e SISMATIC_SERVER__CONFIG=/etc/sismatic/configuration.yaml \
+  -v "$(pwd)/server_configuration.yaml:/etc/sismatic/configuration.yaml:ro" \
+  -v "$(pwd)/inventory.yaml:/etc/sismatic/inventory.yaml:ro" \
+  docker.io/metzenseifner/sismatic:latest
+```
+
 or
 
 ```
