@@ -42,6 +42,8 @@ impl MemoryCatalog {
     /// are written deliberately, and `[atrium, annex]` is the operator's
     /// sequence rather than an arbitrary one to normalise away.
     pub fn new(mut devices: Vec<DeviceSummary>, mut groups: Vec<GroupSummary>) -> Self {
+        // Principle: establish an invariant once, at construction: both lists are sorted by id
+        // here, so `devices` and `groups` return them without sorting per request.
         devices.sort_by(|a, b| a.id.cmp(&b.id));
         groups.sort_by(|a, b| a.id.cmp(&b.id));
         Self {
@@ -65,6 +67,8 @@ impl MemoryCatalog {
     /// once at the point of construction is what keeps every reader from
     /// re-establishing it.
     pub fn replace(&self, mut devices: Vec<DeviceSummary>, mut groups: Vec<GroupSummary>) {
+        // Think: sort before taking either write lock, so each lock is held only for the swap;
+        // member lists inside a group keep their configured order.
         devices.sort_by(|a, b| a.id.cmp(&b.id));
         groups.sort_by(|a, b| a.id.cmp(&b.id));
         *self.devices.write().expect("the catalog is poisoned") = devices;
@@ -75,6 +79,7 @@ impl MemoryCatalog {
 #[async_trait::async_trait]
 impl DeviceCatalog for MemoryCatalog {
     async fn devices(&self) -> Vec<DeviceSummary> {
+        // Think: clone under the read lock and return the copy, so no lock outlives the call.
         self.devices
             .read()
             .expect("the catalog is poisoned")
@@ -91,6 +96,8 @@ impl DeviceCatalog for MemoryCatalog {
     // be a second thing to keep in step for a scan that is faster than the JSON
     // serialisation of its own result.
     async fn device(&self, id: &str) -> Option<DeviceSummary> {
+        // Think: a linear scan of the sorted `Vec`; a fleet is tens of devices, so a second
+        // index would only be one more thing to keep in step.
         self.devices
             .read()
             .expect("the catalog is poisoned")
@@ -100,6 +107,7 @@ impl DeviceCatalog for MemoryCatalog {
     }
 
     async fn group(&self, id: &str) -> Option<GroupSummary> {
+        // Think: the same linear scan as `device`, over the group list.
         self.groups
             .read()
             .expect("the catalog is poisoned")

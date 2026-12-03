@@ -89,6 +89,8 @@ pub trait DeviceStatus: Send + Sync {
 /// reasoning `sismatic_store_memory`'s `DeviceLog` gives for hand-writing its
 /// own.
 impl Default for Observation {
+    // Think: `Unknown` and no auto-disabled fields: a device nothing has reported on yet
+    // claims neither a connection nor a veto.
     fn default() -> Self {
         Self {
             connection: ConnectionStatus::Unknown,

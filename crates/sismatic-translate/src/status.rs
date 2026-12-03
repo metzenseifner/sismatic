@@ -17,6 +17,8 @@ use sismatic_core::devices::device::Connectivity;
 /// has one variant this cannot produce, `Unknown`, which is reserved for the id
 /// the registry does not hold at all.
 pub const fn connection_to_dto(connectivity: Connectivity) -> ConnectionStatus {
+    // Principle: total, wildcard-free match (algebraic data types): a fifth `Connectivity` state
+    // fails to compile here until someone decides what a client is told.
     match connectivity {
         Connectivity::Warm => ConnectionStatus::Warm,
         Connectivity::Busy => ConnectionStatus::Busy,
@@ -33,6 +35,8 @@ pub const fn connection_to_dto(connectivity: Connectivity) -> ConnectionStatus {
 /// with. A sub-second remainder would be reporting precision the setting that
 /// produced it never had.
 pub fn auto_disabled_to_dto(field: CoreAutoDisabled) -> AutoDisabledField {
+    // Think: truncate `retry_in` to whole seconds, the unit every other delay on the wire uses
+    // and the unit `self_heal_secs` is configured in.
     AutoDisabledField {
         name: field.name,
         refusals: field.refusals,

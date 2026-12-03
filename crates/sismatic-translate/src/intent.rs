@@ -25,6 +25,8 @@ pub enum TranslateError {
 
 impl fmt::Display for TranslateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Think: each message names the field the caller sent, and the metadata one also names
+        // the route to use instead.
         match self {
             TranslateError::UnknownRegister(name) => {
                 write!(f, "no metadata register named '{name}'")
@@ -43,6 +45,8 @@ impl fmt::Display for TranslateError {
 impl std::error::Error for TranslateError {}
 
 pub fn to_instruction(intent: &Intent) -> Result<Instruction, TranslateError> {
+    // Principle: anti-corruption layer (Evans): the wire `Intent` becomes a core `Instruction`
+    // only here, and a metadata register sent through the settings route is refused.
     match intent {
         Intent::StartRecording => Ok(Command::Start.instruction()),
         Intent::StopRecording => Ok(Command::Stop.instruction()),

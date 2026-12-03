@@ -41,6 +41,7 @@ impl DeviceStatus for RegistryStatus {
     }
 
     async fn all(&self) -> BTreeMap<DeviceId, Observation> {
+        // Think: one `observe` per device the registry holds now, keyed by id.
         self.registry
             .devices()
             .into_iter()
@@ -57,6 +58,8 @@ impl DeviceStatus for RegistryStatus {
 /// learned set is a map behind a sync mutex — so this stays true of a fleet
 /// mid-poll, which is exactly when an operator looks at it.
 fn observe(device: &Device) -> Observation {
+    // Principle: configuration and observation stay apart: this reads only live state
+    // (connectivity, learned vetoes); `summarize` reads only the devices file.
     Observation {
         connection: connection_to_dto(device.connectivity()),
         auto_disabled: device

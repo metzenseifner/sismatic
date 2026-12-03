@@ -148,6 +148,8 @@ impl RelayHandle {
 
         let mut change = RelayChange::default();
 
+        // Principle: diff by identity, not by id: a task is stale when its device id left or its
+        // `uuid` changed, so a reload that kept a device keeps its task and its FIFO order.
         let stale: Vec<String> = self
             .running
             .iter()
@@ -207,6 +209,8 @@ pub fn spawn(
     reconcile: DynReconcile,
     cfg: RelayConfig,
 ) -> RelayHandle {
+    // Think: build the handle empty and let `apply` start the tasks, so startup and a reload
+    // go through the same diff.
     let mut handle = RelayHandle {
         tasks: JoinSet::new(),
         cancel: CancellationToken::new(),
@@ -250,6 +254,8 @@ async fn relay_loop(
     mut poll: watch::Receiver<Duration>,
     cancel: CancellationToken,
 ) {
+    // Principle: recover before draining: `recover` settles what a previous process left
+    // `InFlight` before the first `claim_next`, so a stranded write is never overtaken.
     recover(&device, drain.as_ref(), reconcile.as_ref()).await;
 
     // Whether anyone can still publish a rate. A closed channel is a deployment
@@ -294,6 +300,8 @@ async fn dispatch_one(
     drain: &dyn WriteDrain,
     reconcile: &dyn Reconcile,
 ) -> bool {
+    // Principle: single consumer per batch (Aggregator, Hohpe and Woolf): only the task whose
+    // `claim_next` returns `Claim::Batch` runs the batch; the others found nothing to claim.
     let Ok(Some(claim)) = drain.claim_next(device.id().to_string(), now()).await else {
         return false;
     };
@@ -314,6 +322,8 @@ async fn dispatch_alone(
     reconcile: &dyn Reconcile,
     record: WriteRecord,
 ) {
+    // Principle: check the precondition at the device, not only at admission: a metadata write
+    // or reboot re-reads `RUNNING_STATE` first, because the front panel may have started a take.
     // The two places a stale desired recording state can still do damage: a
     // recording started from the front panel between admission and now. Re-read
     // the device before a metadata write or a reboot, and only before those —
@@ -361,6 +371,8 @@ async fn dispatch_batch(
     batch: &BatchId,
     records: Vec<WriteRecord>,
 ) {
+    // Think: translate once from the first record, since every row came from one request,
+    // then settle each member by its own result so a partial failure stays per member.
     let Some(first) = records.first() else {
         return;
     };
@@ -450,6 +462,8 @@ async fn settle_all(
 /// Record one outcome, warning about the failure and about a failure to record
 /// it — two different problems that would otherwise share a line.
 async fn report(drain: &dyn WriteDrain, id: WriteId, outcome: Outcome) {
+    // Think: two warnings on purpose: one for the failed write, one for a failure to record
+    // the outcome, so the two problems never share a log line.
     if let Outcome::Failed(ref reason) = outcome {
         warn!(write = %id, reason, "write failed");
     }
@@ -481,6 +495,8 @@ async fn report(drain: &dyn WriteDrain, id: WriteId, outcome: Outcome) {
 /// forever. A write whose budget is exhausted lands in the dead-letter state
 /// instead, where an operator can see it.
 async fn recover(device: &Device, drain: &dyn WriteDrain, reconcile: &dyn Reconcile) {
+    // Principle: at-most-once effect (idempotence by intent): writes that are safe to repeat are
+    // replayed, lifecycle verbs are settled from one read of the device, and a reboot is failed.
     let Ok(stranded) = drain.in_flight(device.id().to_string()).await else {
         warn!("could not read the writes left in flight by a previous process");
         return;
@@ -544,6 +560,8 @@ async fn recover(device: &Device, drain: &dyn WriteDrain, reconcile: &dyn Reconc
 /// Ask the device what it is doing and fold the answer into the desired
 /// recording state.
 async fn observe_state(device: &Device, reconcile: &dyn Reconcile) -> Option<RecordingState> {
+    // Think: fold every successful read into the desired state through `Reconcile`, and ignore
+    // a failure to fold, since the caller acts on the returned state either way.
     let value = device.run(&Query::RunningState.instruction()).await.ok()?;
     let state = value.as_state()?;
     let _ = reconcile

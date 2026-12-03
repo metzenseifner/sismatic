@@ -103,6 +103,8 @@ pub async fn run(
             format!("resolving the devices config: {e}"),
         )
     })?;
+    // Principle: composition root (Seemann): the only crate that names concrete adapters; each
+    // is cast to the `Dyn*` port its holder needs, so a holder cannot reach another capability.
     // The budget is handed to the store rather than to the sweeper, because it
     // is enforced on the write path: a cap that only held at sweep time would
     // give a burst the whole interval to exhaust the machine. What the sweeper
@@ -341,6 +343,8 @@ fn announce_placement<C>(
     connector: &PlacedConnector<C>,
     devices: &[DeviceConfig],
 ) {
+    // Think: silent when placement is the identity; otherwise one `warn` and one line per
+    // device pairing the declared address with the dialed one.
     if placement.is_identity() {
         return;
     }
@@ -362,6 +366,8 @@ fn announce_placement<C>(
 }
 
 pub(crate) fn summarize(config: &DeviceConfig) -> DeviceSummary {
+    // Principle: configuration and observation stay apart: `status` is `Unknown` and
+    // `auto_disabled_fields` empty here; the device routes overlay both from `DeviceStatus`.
     DeviceSummary {
         id: config.id.clone(),
         uuid: config.uuid.to_string(),
@@ -395,6 +401,8 @@ pub(crate) fn summarize(config: &DeviceConfig) -> DeviceSummary {
 ///
 /// [`ApiBarrier`]: sismatic_api_types::Barrier
 pub(crate) fn summarize_group(config: &GroupConfig) -> GroupSummary {
+    // Principle: total, wildcard-free match (algebraic data types): a new `Barrier` in core
+    // fails to compile here until it has a wire name.
     GroupSummary {
         id: config.id.clone(),
         members: config.device_ids.clone(),
@@ -462,6 +470,8 @@ fn field_catalog() -> FieldCatalog {
 /// `sismatic_intent_relay::translate`). Merging them here would advertise a
 /// single list of names, half of which each write route refuses.
 fn writes_catalog() -> WritesCatalog {
+    // Think: one `summarize_catalog!` per write family, so each list is read off core's own
+    // catalog rather than restated.
     WritesCatalog {
         commands: summarize_catalog!(Command),
         metadata: summarize_catalog!(Register),
@@ -479,6 +489,8 @@ fn writes_catalog() -> WritesCatalog {
 /// Lives here rather than in `sismatic-http-api` so that crate needs neither
 /// `uuid` nor a clock — see [`Stamp`]'s docs for what that buys its tests.
 fn stamp() -> Stamp {
+    // Think: the same millisecond RFC 3339 rendering the relay and the sync driver use, so the
+    // outbox can compare timestamps as strings.
     Stamp::new(|| {
         (
             Uuid::new_v4().to_string(),
@@ -510,6 +522,8 @@ async fn stop_http(
     handle: ServerHandle,
     serving: JoinHandle<Result<(), std::io::Error>>,
 ) -> Result<(), std::io::Error> {
+    // Think: `stop(true)` drains, so in-flight requests finish before the server task is
+    // awaited.
     info!("shutdown signal received; draining in-flight requests");
     // `true` drains: in-flight requests get to finish rather than losing a
     // response to a connection closed mid-write.

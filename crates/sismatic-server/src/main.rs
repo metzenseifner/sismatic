@@ -165,6 +165,8 @@ struct Args {
 /// the caller and passed in, so the precedence rule is a function of its
 /// arguments and testable without touching the process environment.
 fn resolve_config_path(arg: Option<PathBuf>, env: Option<OsString>) -> PathBuf {
+    // Think: flag, then environment variable, then `configuration.yaml`, the same precedence
+    // as every other layer.
     /// Server config used when neither `--config` nor `SISMATIC_SERVER__CONFIG`
     /// names one.
     const DEFAULT_CONFIG_PATH: &str = "configuration.yaml";
@@ -182,6 +184,8 @@ fn resolve_config_path(arg: Option<PathBuf>, env: Option<OsString>) -> PathBuf {
 /// still panics, because help cannot tell an operator what is wrong with a file
 /// that parsed badly.
 fn exit_with_help(message: impl fmt::Display) -> ! {
+    // Think: print to stderr and exit with 2, the usage code, so stdout stays clean for a
+    // caller piping it.
     /// clap's exit code for a usage error, kept distinct from the `1` a server
     /// that started and then failed would produce.
     const USAGE: i32 = 2;
@@ -195,6 +199,8 @@ fn exit_with_help(message: impl fmt::Display) -> ! {
 
 #[tokio::main]
 async fn main() -> Result<(), std::io::Error> {
+    // Principle: answer before logging: `--env-schema` and `--openapi` return before the
+    // subscriber is installed, since the subscriber writes to stdout.
     let args = Args::parse();
 
     // Before the subscriber, deliberately. `get_subscriber` formats bunyan onto
@@ -279,6 +285,7 @@ async fn main() -> Result<(), std::io::Error> {
 /// comes off `RawServerConfig`'s own type, and why that removed a bug rather
 /// than only a chore.
 fn print_env_schema() {
+    // Think: report a rendering failure as a usage error rather than a panic.
     let schema = EnvSchema::of_server_config();
     // Infallible in practice — the document is plain data — but a panic here
     // would be a strange way for `--env-schema` to fail, so it is reported like
@@ -294,6 +301,7 @@ fn print_env_schema() {
 /// The same document `/api-docs/openapi.json` serves, from the same
 /// [`ApiDoc::document`]; pretty-printed only so a diff of it reads.
 fn print_openapi() {
+    // Think: report a rendering failure as a usage error rather than a panic.
     match ApiDoc::document().to_pretty_json() {
         Ok(json) => println!("{json}"),
         Err(e) => exit_with_help(format_args!("rendering the OpenAPI document: {e}")),
@@ -339,6 +347,8 @@ async fn shutdown_signal() {
 /// happening — which is why the setting is unset by default, and why a
 /// deployment that never turns it on can never reach this branch.
 fn load_device_set(cfg: &ServerConfig) -> RawConfig {
+    // Think: persisted runtime state wins over the devices file when it exists, and a `warn`
+    // says so, naming the reset route that adopts the file again.
     if let Some(state) = &cfg.inventory.runtime_config_path
         && state.exists()
     {

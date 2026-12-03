@@ -208,6 +208,7 @@ pub struct SyncConfig {
 /// all, so that is the one bit reported.
 impl std::fmt::Debug for SyncConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Think: print `reconciler` as `is_some()`, so a port needs no `Debug` bound for one bit.
         f.debug_struct("SyncConfig")
             .field("fields", &*self.fields.borrow())
             .field("reconciler", &self.reconciler.is_some())
@@ -284,6 +285,8 @@ impl SyncHandle {
     /// argument including the receiver, and [`SyncHandle`] is not `Debug`.
     #[instrument(name = "sync_shutdown", skip(self))]
     pub async fn shutdown(self) {
+        // Principle: cooperative cancellation: cancel the token, then await the supervisor, which
+        // drains every loop; no loop is aborted mid-exchange.
         self.cancel.cancel();
         // The supervisor drains the loops before it returns, so awaiting it is
         // awaiting the fleet. An `Err` here is a panicked supervisor, which
@@ -317,6 +320,8 @@ async fn supervise(
     cfg: SyncConfig,
     cancel: CancellationToken,
 ) {
+    // Principle: one owner for mutable state (actor style): only this task touches `Loops`, so
+    // starting and stopping loops needs no mutex shared with a handler.
     let SyncConfig {
         mut fields,
         mut fleet,
@@ -413,6 +418,8 @@ async fn supervise(
 /// but it is not news, and both a republished schedule and a device edit that
 /// misses this driver entirely can produce one.
 fn report(change: Change, loops: &Loops, what: &'static str) {
+    // Think: `debug` for a pass that moved nothing, `info` otherwise, so the level follows
+    // whether anything changed.
     if change.is_nothing() {
         debug!(what, "a change was published that moves no poll loop");
     } else {
@@ -523,6 +530,8 @@ impl Change {
 impl Loops {
     /// Make what is running match `schedule`, and report what moved.
     fn converge(&mut self, schedule: &[FieldSchedule]) -> Change {
+        // Principle: level-triggered convergence (control loop): every key on either side goes
+        // through `act`, so a second pass over an unchanged fleet and schedule moves nothing.
         // Reap what the last change stopped, before adding to the set. Those
         // tasks have long since finished — they were cancelled a schedule ago —
         // so this is collecting handles rather than waiting on anything, and it
@@ -627,6 +636,8 @@ impl Loops {
 
     /// Start one loop for one `(field, device)` pair, under a token of its own.
     fn start(&mut self, key: &Key, device: &Arc<Device>, want: Wanted) {
+        // Think: each loop gets a child of the driver's token, so `stop` cancels one pair and a
+        // driver cancel still reaches every pair.
         let cancel = self.cancel.child_token();
         self.tasks.spawn(poll_loop(
             Arc::clone(device),
@@ -682,6 +693,8 @@ fn wanted_loops(
     schedule: &[FieldSchedule],
     fleet: &BTreeMap<String, Arc<Device>>,
 ) -> (BTreeMap<Key, Wanted>, usize) {
+    // Principle: functional core, imperative shell: the fleet is an argument, not `self.registry`,
+    // so the expansion is testable over values with no runtime.
     let mut wanted = BTreeMap::new();
     let mut declined = 0usize;
 
@@ -740,6 +753,8 @@ enum Action {
 /// `Arc<Device>` that nothing else references: a private connection, and a stale
 /// copy of the very `disabled_fields` the edit changed.
 const fn act(running: Option<Wanted>, wanted: Option<Wanted>) -> Action {
+    // Principle: compare the device before the interval: a replaced device usually keeps its
+    // interval, so checking the interval first would answer `Leave` for a stale `Arc<Device>`.
     match (running, wanted) {
         (None, None) => Action::Leave,
         (None, Some(_)) => Action::Start,
@@ -888,6 +903,8 @@ async fn poll_loop(
                     return;
                 }
 
+                // Principle: the device is the source of truth for recording state: a
+                // `RUNNING_STATE` read goes to `Reconcile` before `WriteStore` persists it.
                 // Every condition as one combinator chain producing "the thing to report", or
                 // `None`. The effect stays outside the pipeline, so the `.await` is visible.
                 let to_report = reconciler
@@ -1005,6 +1022,8 @@ impl Contact {
     /// Classify a poll result. Total and pure — every `DeviceError` lands in
     /// exactly one case, so the machine below never needs a fallback arm.
     fn of(outcome: &Result<Value, DeviceError>) -> Self {
+        // Principle: total classification (algebraic data types): every `DeviceError` lands
+        // in exactly one `Contact`, so `step` needs no fallback arm.
         match outcome {
             Ok(_) => Contact::Reached,
             Err(DeviceError::Cold { .. }) => Contact::Gated,
@@ -1060,6 +1079,8 @@ enum Report {
 /// we did not ask, so we learned nothing, so there is nothing to report and
 /// nothing to move.
 const fn step(before: Health, contact: Contact) -> (Health, Report) {
+    // Principle: decision table (Parnas): the health policy is one match over `Health` and
+    // `Contact`, pure, so it is tested without a device, a clock, or a subscriber.
     match (before, contact) {
         (Health::Up, Contact::Reached) => (Health::Up, Report::Silent),
         (Health::Up, Contact::Failed) => (Health::Down, Report::Onset),
@@ -1079,6 +1100,8 @@ const fn step(before: Health, contact: Contact) -> (Health, Report) {
 /// are bounded by the number of times a device changes state, so they are
 /// operator-visible; `Ongoing` is bounded only by the tick rate, so it is not.
 fn announce(report: Report, device: &str, field: &str, error: Option<&DeviceError>) {
+    // Think: the level follows how often a report can fire: `Onset` and `Recovery` are bounded by
+    // state changes, so they log at `warn` and `info`; the rest repeat per tick at `debug`.
     let error = error.map(tracing::field::display);
     match report {
         Report::Silent => {}

@@ -30,6 +30,8 @@ use sismatic_core::protocol::{
 ///
 /// Exhaustive by construction — see the module docs on why there is no wildcard.
 pub fn to_dto(value: Value) -> ReadValue {
+    // Principle: Mapper (Fowler, PoEAA): total and wildcard-free over core's `Value`, so a
+    // variant added in core fails to compile here instead of reaching the wire unmapped.
     match value {
         Value::Text(s) => ReadValue::Text(s),
         Value::Version(s) => ReadValue::Version(s),
@@ -69,6 +71,8 @@ pub fn to_dto(value: Value) -> ReadValue {
 /// in fact infallible to serialize, so this is a defensive branch, not a
 /// path with a known trigger.
 fn event_to_dto(event: CoreRecordingEvent) -> RecordingEvent {
+    // Think: render each `extra` value as JSON text and drop one that will not render, so
+    // one speculative key never fails the whole read.
     RecordingEvent {
         db_id: event.db_id,
         start: event.start,
@@ -89,6 +93,8 @@ fn event_to_dto(event: CoreRecordingEvent) -> RecordingEvent {
 /// Map core's schedule state onto the wire enum. Wildcard-free, like
 /// [`state_to_dto`], so a state added in core is a compile error here.
 pub fn schedule_to_dto(state: CoreSchedule) -> ScheduleState {
+    // Principle: total, wildcard-free match (algebraic data types): a schedule state added in
+    // core fails to compile here until it has a wire name.
     match state {
         CoreSchedule::Pending => ScheduleState::Pending,
         CoreSchedule::Current => ScheduleState::Current,
@@ -109,6 +115,8 @@ pub fn schedule_to_dto(state: CoreSchedule) -> ScheduleState {
 /// Map core's recording state onto the wire enum. Also wildcard-free, so a new
 /// state variant in core is a compile error here.
 pub fn state_to_dto(state: CoreState) -> RecordingState {
+    // Principle: total, wildcard-free match (algebraic data types): a recording state added in
+    // core fails to compile here until it has a wire name.
     match state {
         CoreState::Stopped => RecordingState::Stopped,
         CoreState::Started => RecordingState::Started,
