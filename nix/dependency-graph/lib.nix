@@ -1,17 +1,18 @@
-# The `dependency-graph` check: the workspace's internal dependencies, and the
-# store ports each crate may name, against `[workspace.metadata.architecture]`
-# in the root Cargo.toml.
+# The rules of the `dependency-graph` check: the workspace's internal
+# dependencies, and the store ports each crate may name, against
+# `[workspace.metadata.architecture]` in the root Cargo.toml.
 #
 # Everything here is evaluated, not built: the manifests and the clippy.toml
-# files are read with `builtins.fromTOML`, every rule is a pure function of
-# them, and a violation fails evaluation with a message naming the crate, the
-# edge and the fix. The derivation at the end only prints the instability
-# table, so a passing run shows the numbers it checked.
+# files are read with `builtins.fromTOML`, and every rule is a pure function of
+# them. The result is data: `rules`, each with a verdict and the message that
+# names the crate, the edge and the fix, plus the graph values the rules use.
+# `default.nix` turns a failed rule into a failed evaluation; anything that
+# shows a rule's message (the architecture guide) calls this file, so the
+# check and its documentation print the same text.
 #
-# Called from flake.nix as `import ./nix/dependency-graph.nix { inherit lib pkgs; root = ./.; }`.
+# Called as `import ./nix/dependency-graph/lib.nix { inherit lib; root = ./.; }`.
 {
   lib,
-  pkgs,
   root,
 }:
 let
@@ -314,64 +315,165 @@ let
     lib.attrNames (arch.in-process-ports or { })
   );
 
-  # ------------------------------------------------------------------ verdict
+  # ------------------------------------------------------------------ messages
 
+  # Think: each message is a function of the violations it reports, so the
+  # check and the guide that quotes it cannot print different text.
   lines = lib.concatStringsSep "\n";
   where = "[workspace.metadata.architecture] in Cargo.toml";
+
+  messages = {
+    kinds =
+      {
+        unkinded,
+        multiKinded,
+        strangers,
+        unknownTargets,
+      }:
+      ''
+        ${where} does not give every member exactly one kind.
+          members with no kind:        ${lib.concatStringsSep ", " unkinded}
+          members with several kinds:  ${lib.concatStringsSep ", " multiKinded}
+          listed crates that are not members: ${lib.concatStringsSep ", " (map (d: d.crate) strangers)}
+          allow-lists naming an undeclared kind: ${lib.concatStringsSep ", " unknownTargets}
+        Add a new crate to the `crates` list of the kind that describes it.
+      '';
+
+    forbidden = forbidden: ''
+      Internal dependencies that ${where} does not allow:
+      ${lines (map describeForbidden forbidden)}
+      Either remove the dependency, move the code it needs to a crate of an allowed
+      kind, or, when the edge is deliberate, add it to `exceptions` with a reason.
+    '';
+
+    staleExceptions = staleExceptions: ''
+      Exceptions in ${where} that no manifest uses any more:
+      ${lines (map (x: "  ${x.from} -> ${x.to} (${x.kind or "normal"}): ${x.reason}") staleExceptions)}
+      Delete them, so the list keeps naming only edges that exist.
+    '';
+
+    unreachable = pathViolations: ''
+      Reachability rules in ${where} are broken, counting transitive paths:
+      ${lines pathViolations}
+      Find the edge that opens the path with `cargo tree -p <crate> -e normal,build -i <target>`.
+    '';
+
+    stability = unstableEdges: ''
+      Dependencies that point toward a less stable crate (stable dependencies
+      principle, I = Ce / (Ce + Ca)):
+      ${lines (map describeUnstable unstableEdges)}
+      A crate others rest on should not rest on a crate that changes more freely.
+      Invert the dependency through a port, or move the needed code down.
+      Current values:
+      ${table}'';
+
+    portUsers =
+      {
+        unlistedUsers,
+        strangerUsers,
+        unknownPorts,
+      }:
+      ''
+        `port-users` in ${where} is incomplete:
+          crates that depend on the store but name no ports: ${lib.concatStringsSep ", " unlistedUsers}
+          entries that are not members: ${lib.concatStringsSep ", " strangerUsers}
+          ports that are not declared under `ports`: ${lib.concatStringsSep ", " unknownPorts}
+      '';
+
+    clippy = clippyMismatches: ''
+      A crate's clippy.toml does not deny exactly the ports its `port-users` entry
+      leaves out:
+      ${lines clippyMismatches}
+    '';
+
+    inProcessPorts = strangerInProcess: ''
+      `in-process-ports` in ${where} names ports of crates that are not members:
+        ${lib.concatStringsSep ", " strangerInProcess}
+    '';
+
+    passed = ''
+      Internal dependency graph: ${toString (lib.length internal)} edges, ${toString (lib.length members)} crates, all allowed.
+      Instability I = Ce / (Ce + Ca), normal and build edges:
+      ${table}'';
+  };
+
+  # ------------------------------------------------------------------ rules
+
+  # Think: the order is the order of the report; `default.nix` stops at the
+  # first failed rule, so a rule that needs every crate to have a kind comes
+  # after the rule that checks it.
+  rules = [
+    {
+      name = "kinds";
+      ok = unkinded == [ ] && multiKinded == [ ] && strangers == [ ] && unknownTargets == [ ];
+      message = messages.kinds {
+        inherit
+          unkinded
+          multiKinded
+          strangers
+          unknownTargets
+          ;
+      };
+    }
+    {
+      name = "forbidden";
+      ok = forbidden == [ ];
+      message = messages.forbidden forbidden;
+    }
+    {
+      name = "stale-exceptions";
+      ok = staleExceptions == [ ];
+      message = messages.staleExceptions staleExceptions;
+    }
+    {
+      name = "unreachable";
+      ok = pathViolations == [ ];
+      message = messages.unreachable pathViolations;
+    }
+    {
+      name = "stability";
+      ok = unstableEdges == [ ];
+      message = messages.stability unstableEdges;
+    }
+    {
+      name = "port-users";
+      ok = unlistedUsers == [ ] && strangerUsers == [ ] && unknownPorts == [ ];
+      message = messages.portUsers { inherit unlistedUsers strangerUsers unknownPorts; };
+    }
+    {
+      name = "clippy";
+      ok = clippyMismatches == [ ];
+      message = messages.clippy clippyMismatches;
+    }
+    {
+      name = "in-process-ports";
+      ok = strangerInProcess == [ ];
+      message = messages.inProcessPorts strangerInProcess;
+    }
+  ];
 in
-assert lib.assertMsg
-  (unkinded == [ ] && multiKinded == [ ] && strangers == [ ] && unknownTargets == [ ])
-  ''
-    ${where} does not give every member exactly one kind.
-      members with no kind:        ${lib.concatStringsSep ", " unkinded}
-      members with several kinds:  ${lib.concatStringsSep ", " multiKinded}
-      listed crates that are not members: ${lib.concatStringsSep ", " (map (d: d.crate) strangers)}
-      allow-lists naming an undeclared kind: ${lib.concatStringsSep ", " unknownTargets}
-    Add a new crate to the `crates` list of the kind that describes it.
-  '';
-assert lib.assertMsg (forbidden == [ ]) ''
-  Internal dependencies that ${where} does not allow:
-  ${lines (map describeForbidden forbidden)}
-  Either remove the dependency, move the code it needs to a crate of an allowed
-  kind, or, when the edge is deliberate, add it to `exceptions` with a reason.
-'';
-assert lib.assertMsg (staleExceptions == [ ]) ''
-  Exceptions in ${where} that no manifest uses any more:
-  ${lines (map (x: "  ${x.from} -> ${x.to} (${x.kind or "normal"}): ${x.reason}") staleExceptions)}
-  Delete them, so the list keeps naming only edges that exist.
-'';
-assert lib.assertMsg (pathViolations == [ ]) ''
-  Reachability rules in ${where} are broken, counting transitive paths:
-  ${lines pathViolations}
-  Find the edge that opens the path with `cargo tree -p <crate> -e normal,build -i <target>`.
-'';
-assert lib.assertMsg (unstableEdges == [ ]) ''
-  Dependencies that point toward a less stable crate (stable dependencies
-  principle, I = Ce / (Ce + Ca)):
-  ${lines (map describeUnstable unstableEdges)}
-  A crate others rest on should not rest on a crate that changes more freely.
-  Invert the dependency through a port, or move the needed code down.
-  Current values:
-  ${table}'';
-assert lib.assertMsg (unlistedUsers == [ ] && strangerUsers == [ ] && unknownPorts == [ ]) ''
-  `port-users` in ${where} is incomplete:
-    crates that depend on the store but name no ports: ${lib.concatStringsSep ", " unlistedUsers}
-    entries that are not members: ${lib.concatStringsSep ", " strangerUsers}
-    ports that are not declared under `ports`: ${lib.concatStringsSep ", " unknownPorts}
-'';
-assert lib.assertMsg (clippyMismatches == [ ]) ''
-  A crate's clippy.toml does not deny exactly the ports its `port-users` entry
-  leaves out:
-  ${lines clippyMismatches}
-'';
-assert lib.assertMsg (strangerInProcess == [ ]) ''
-  `in-process-ports` in ${where} names ports of crates that are not members:
-    ${lib.concatStringsSep ", " strangerInProcess}
-'';
-pkgs.runCommand "dependency-graph-ok" { } ''
-  cat <<'EOF'
-  Internal dependency graph: ${toString (lib.length internal)} edges, ${toString (lib.length members)} crates, all allowed.
-  Instability I = Ce / (Ce + Ca), normal and build edges:
-  ${table}EOF
-  touch $out
-''
+{
+  inherit
+    arch
+    members
+    edges
+    internal
+    linking
+    kindNames
+    kindsOfCrate
+    kindOf
+    allowedKinds
+    isException
+    reachable
+    ce
+    ca
+    showI
+    table
+    expectedDenied
+    clippyBlock
+    messages
+    rules
+    ;
+  # The rules that fail, in report order; empty when the workspace conforms.
+  failures = builtins.filter (r: !r.ok) rules;
+}

@@ -1599,7 +1599,7 @@
             # [workspace.metadata.architecture]: which kind of crate may depend on
             # which, what must stay unreachable, the stable-dependencies principle,
             # and the store ports each crate may name (through its clippy.toml).
-            dependency-graph = import ./nix/dependency-graph.nix {
+            dependency-graph = import ./nix/dependency-graph {
               inherit lib pkgs;
               root = ./.;
             };
