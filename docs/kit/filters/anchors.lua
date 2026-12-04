@@ -83,6 +83,17 @@ end
 local filter = {
   CodeBlock = fill_block,
 
+  -- A pipe table needs `\|` for a `|` in a cell, and pandoc keeps the
+  -- backslash inside inline code; the code means the `|`.
+  Table = function(t)
+    return t:walk({
+      Code = function(code)
+        code.text = code.text:gsub("\\|", "|")
+        return code
+      end,
+    })
+  end,
+
   Span = function(span)
     local attr = span.attributes
     if has_class(span, "src-line") then

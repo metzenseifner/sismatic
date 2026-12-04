@@ -11,7 +11,7 @@ no common tool for it.
 | Practice | Status in Rust | Evidence |
 |------------------------------|--------------------|------------------------------------------------|
 | one crate per concern; dependencies declared in each manifest | idiomatic, built-in | a crate can use another only through an entry in its `Cargo.toml` (*The Cargo Book*, "Specifying Dependencies") |
-| no cycles between crates | built-in | run C1: Cargo fails with [cyclic package dependency]{.quote of="C1"} |
+| no cycles between crates | built-in | run C1: Cargo fails with `cyclic package dependency`{.quote of="C1"} |
 | tool settings in `[workspace.metadata]` or `[package.metadata]` | idiomatic | the Cargo Book reserves both tables for tools; docs.rs reads `[package.metadata.docs.rs]` (docs.rs, "Metadata for custom builds") |
 | forbid a direct dependency between two named crates | borrowed: cargo-deny | `bans.deny` with `wrappers` applies to workspace crates too (runs W5d, D1, D3) |
 | a program that checks the dependency graph against a list | practiced, roll-your-own | rustc's own `tidy` (`src/tools/tidy/src/deps.rs`) reads `cargo_metadata` and checks the compiler's third-party crates against `PERMITTED_RUSTC_DEPENDENCIES` in `check_permitted_dependencies`; the `guppy` crate offers queries over the same graph |
@@ -66,8 +66,8 @@ new crate until it has a kind (W1).
 ::: {.pitfall title="Pitfall: a crate that depends on itself"}
 Without `sismatic-core` in its own `wrappers`, the unchanged repository fails
 experiment D with
-[of banned crate]{.quote of="D0-noself"}
-[was not marked as a wrapper]{.quote of="D0-noself"} (run D0-noself):
+`of banned crate`{.quote of="D0-noself"}
+`was not marked as a wrapper`{.quote of="D0-noself"} (run D0-noself):
 cargo-deny counts `sismatic-core`'s dev-dependency on itself (it turns on the
 `testing` feature) as a direct parent, and the ban passes once
 `sismatic-core` lists itself.

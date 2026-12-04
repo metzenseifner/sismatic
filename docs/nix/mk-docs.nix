@@ -4,6 +4,7 @@
   src,
   workspace,
   rootValues,
+  revision,
   kit,
 }:
 let
@@ -42,6 +43,8 @@ let
       pdfcol
       preview
       standalone
+      luatex85
+      pdfcrop
       varwidth
       xkeyval
       luaotfload
@@ -83,7 +86,7 @@ let
       if grep -n 'Missing character' ${job}.log; then
         echo "glyphs missing from the fonts (above)"; exit 1
       fi
-      mkdir $out && cp ${job}.pdf ${job}.log $out/
+      mkdir $out && cp ${job}.pdf ${job}.log ${job}.aux $out/
     '';
 in
 rec {
@@ -215,6 +218,96 @@ rec {
           --lua-filter=${kit}/filters/numbers.lua -M numbers=$out/numbers.json \
           -t json -o $out/unit.json
       '';
+
+  # The stage both writers share: each drawn stanza becomes a TikZ file in
+  # figures/, made once for the PDF and the site; figures/roles.tex is the
+  # role registry of the front matter.
+  architecture-drawn =
+    pkgs.runCommand "architecture-drawn" { nativeBuildInputs = [ pkgs.pandoc ]; }
+      ''
+        mkdir $out
+        cp -r ${architecture-numbered}/figures $out/figures
+        chmod -R u+w $out/figures
+        pandoc -f json ${architecture-numbered}/unit.json \
+          --lua-filter=${kit}/filters/drawn.lua -M figures=$out/figures \
+          -t json -o $out/unit.json
+      '';
+
+  provenance = "sismatic, revision ${revision}";
+
+  # Writer 1: the LaTeX source of the PDF, with its figures, as a build
+  # output of its own (`nix build .#…architecture-tex` to read it).
+  architecture-tex = pkgs.runCommand "architecture-tex" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
+    mkdir $out
+    cp -r ${architecture-drawn}/figures $out/figures
+    pandoc -f json ${architecture-drawn}/unit.json \
+      --lua-filter=${kit}/filters/latex.lua \
+      --template=${kit}/studyunit.latex --standalone --no-highlight \
+      -M provenance=${pkgs.lib.escapeShellArg provenance} \
+      -t latex -o $out/architecture.tex
+  '';
+
+  # Every figure on its own, as an SVG for the site: the same TikZ files the
+  # PDF inputs, compiled through kit/figwrap.tex.
+  architecture-svg =
+    pkgs.runCommand "architecture-svg"
+      {
+        nativeBuildInputs = [
+          texlive
+          pkgs.poppler-utils
+          pkgs.ghostscript
+        ];
+      }
+      ''
+        mkdir -p $out work
+        cp -r ${architecture-drawn}/figures work/figures
+        chmod -R u+w work && cd work
+        export HOME=$TMPDIR TEXMFVAR=$TMPDIR/texmf-var TEXINPUTS=.:${kit}//:
+        for f in figures/*.tex; do
+          name=$(basename $f .tex)
+          [ $name = roles ] && continue
+          for _ in 1 2; do
+            lualatex -interaction=nonstopmode -halt-on-error -jobname=$name \
+              "\def\FIGNAME{$name}\input{figwrap}" > $name.run \
+              || { grep -A8 '^!' $name.log; exit 1; }
+          done
+          if grep -n 'Missing character' $name.log; then echo "$name: glyphs missing"; exit 1; fi
+          pdfcrop --margins 4 $name.pdf $name-crop.pdf > /dev/null
+          pdftocairo -svg $name-crop.pdf $out/$name.svg
+        done
+      '';
+
+  # Writer 2: the page for the site, its SVGs and its stylesheet. The page
+  # goes to docs/ through the docs app; nothing here is committed.
+  architecture-site = pkgs.runCommand "architecture-site" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
+    mkdir -p $out/figures
+    pandoc -f json ${architecture-drawn}/unit.json -t ${kit}/filters/site.lua \
+      -M provenance=${pkgs.lib.escapeShellArg provenance} -o $out/architecture.md
+    cp ${architecture-svg}/*.svg $out/figures/
+    cp ${kit}/site/studyunit.css $out/
+  '';
+
+  # The PDF, with two checks: no line of prose more than 2 pt too wide (code
+  # breaks its lines; a drawn stanza is a box of its own and is not prose),
+  # and the same numbers in the PDF and on the site (kit/checknumbers.py).
+  architecture-pdf =
+    let
+      pdf = lualatex {
+        name = "architecture";
+        dir = architecture-tex;
+      };
+    in
+    pkgs.runCommand "architecture-pdf" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+      wide=$(grep -E '^Overfull \\hbox \(([0-9.]+)pt too wide\) in paragraph' ${pdf}/architecture.log \
+        | awk -F'[(p]' '$2 > 2' || true)
+      if [ -n "$wide" ]; then
+        echo "prose more than 2pt too wide:"; echo "$wide"; exit 1
+      fi
+      python3 ${kit}/checknumbers.py ${architecture-numbered}/numbers.json \
+        ${pdf}/architecture.aux ${architecture-site}/architecture.md
+      mkdir $out
+      cp ${pdf}/architecture.pdf $out/
+    '';
 
   # The kit's own test: a Markdown page through the template to a PDF.
   smoke = lualatex {

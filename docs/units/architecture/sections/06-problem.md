@@ -13,7 +13,7 @@ polls, and intents, which `sismatic-http-api` appends and
 only as a queued intent, the load on a device follows the poll schedule and
 the drain rate, and a group write is admitted across every member in one
 critical section (`sismatic-store-memory/src/outbox.rs`,
-[async fn submit(&self, s: Submission)]{.quote file="crates/sismatic-store-memory/src/outbox.rs"}).
+`async fn submit(&self, s: Submission)`{.quote file="crates/sismatic-store-memory/src/outbox.rs"}).
 @fig:kinds draws that shape as the kinds and the relation $M$ between them.
 
 ::: {.generated of="kinds" #fig:kinds}

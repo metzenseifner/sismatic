@@ -59,6 +59,20 @@ local function check_tokens(block, where)
   end
 end
 
+-- A value typeset as code; a list ("a, b") as one code span per item, so a
+-- line may break between items.
+local function code_value(v)
+  local out = pandoc.Inlines({})
+  for item in (v .. ", "):gmatch("(.-), ") do
+    if #out > 0 then
+      out:insert(pandoc.Str(","))
+      out:insert(pandoc.Space())
+    end
+    out:insert(pandoc.Code(item))
+  end
+  return out
+end
+
 local function quote_of(id, text)
   local hay = lookup("evidence", id)
   if hay and not hay:find(text, 1, true) then
@@ -84,11 +98,49 @@ local function caption_of(div)
   return {}
 end
 
+-- Relative column widths from the longest cell of each column, once the
+-- table is too wide for natural widths; otherwise LaTeX sets one line per
+-- cell and a long table runs past the margin.
+local function visible(md)
+  return #md:gsub("{%.[^}]*}", ""):gsub("[`*]", "")
+end
+
+local function widths(spec)
+  local longest, total = {}, 0
+  for c = 1, #spec.header do
+    local w = visible(spec.header[c])
+    for _, r in ipairs(spec.rows) do
+      w = math.max(w, visible(r[c] or ""))
+    end
+    -- A floor, so a column of short ids still holds its header.
+    longest[c] = math.max(w, 8)
+    total = total + longest[c]
+  end
+  if total <= 80 then
+    return nil
+  end
+  -- At least 8% of the line for every column, taken from the wide ones.
+  local out, floor, short, rest = {}, 0.08, 0, 0
+  for c = 1, #spec.header do
+    out[c] = longest[c] / total
+    if out[c] < floor then
+      short = short + (floor - out[c])
+    else
+      rest = rest + out[c]
+    end
+  end
+  for c = 1, #spec.header do
+    out[c] = out[c] < floor and floor or out[c] * (1 - short / rest)
+  end
+  return out
+end
+
 local function make_table(spec, div)
   local ncols = #spec.header
   local colspecs = {}
-  for _ = 1, ncols do
-    table.insert(colspecs, { pandoc.AlignDefault, nil })
+  local w = widths(spec)
+  for c = 1, ncols do
+    table.insert(colspecs, { pandoc.AlignDefault, w and w[c] or nil })
   end
   local head_cells = {}
   for _, h in ipairs(spec.header) do
@@ -155,12 +207,18 @@ local filter = {
         return nil
       end
       if #span.content == 0 then
+        -- `.code`: a value that is code, such as a Nix list, typeset as code
+        if has_class(span, "code") then
+          return code_value(v)
+        end
         span.content = { pandoc.Str(v) }
         return span
       end
       local written = anchor.unsmart(span.content)
       if written ~= v then
         fail(string.format("value `%s`: the guide says %q, the repository gives %q", id, written, v))
+      elseif has_class(span, "code") then
+        return code_value(v)
       end
     elseif has_class(span, "quote") and id then
       quote_of(id, anchor.unsmart(span.content))

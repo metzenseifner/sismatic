@@ -376,6 +376,7 @@
                 ;
             };
             rootValues.crane-rev = builtins.substring 0 7 crane.rev;
+            revision = self.shortRev or self.dirtyShortRev or "unknown";
           };
 
           legacyPackages.ci = {

@@ -33,7 +33,7 @@ are each shown by a run of the docs build.
 
 ::: {.pitfall title="Pitfall: clippy on one package"}
 `cargo clippy -p sismatic-sync -- --deny warnings` fails in `sismatic-core`
-with [are never used]{.quote of="P1"} (run P1), because that package
+with `are never used`{.quote of="P1"} (run P1), because that package
 selection builds `sismatic-core` without the feature that uses them; run
 clippy with `--workspace`.
 :::
@@ -41,7 +41,7 @@ clippy with `--workspace`.
 ::: {.pitfall title="Pitfall: a key after [[bans.features]]"}
 In `deny.toml`, every key after a `[[bans.features]]` header belongs to that
 table, so a `skip` placed below it fails cargo-deny with
-[unexpected keys]{.quote of="P2"} (run P2); the table sits last in `[bans]`
+`unexpected keys`{.quote of="P2"} (run P2); the table sits last in `[bans]`
 (line []{.src-line file="deny.toml" start="# Last in [bans] because every key after"}).
 :::
 

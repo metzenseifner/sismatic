@@ -73,7 +73,7 @@ happens when `default.nix` asks a rule for its verdict. @tbl:phases lists the
 phases in the order the file defines them.
 
 | Starts at | Phase | What it does | Value it yields |
-|----|------------|------------------------------------------|----------------------------|
+|----------|------------|------------------------------------------|----------------------------|
 | []{.src-line file="nix/dependency-graph/lib.nix" start="------ input"} | input | reads the root manifest and each member's manifest with `builtins.readFile` and `builtins.fromTOML` | `arch`; `members`, a list of `{ dir, manifest, name }` |
 | []{.src-line file="nix/dependency-graph/lib.nix" start="------ edges"} | edges | flattens `[dependencies]`, `[dev-dependencies]`{.role-opt}, `[build-dependencies]` and their `[target.*]` copies into records, then keeps the internal ones | `edges`, `internal` ([31]{.value of="internal-edges"} edges), `linking` |
 | []{.src-line file="nix/dependency-graph/lib.nix" start="------ kinds"} | kinds | inverts the `crates` lists into `kindOf`{.role-kind} and collects members with zero or several kinds | `kindOf`{.role-kind}, `unkinded`, `multiKinded` |

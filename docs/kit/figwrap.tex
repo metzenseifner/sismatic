@@ -1,0 +1,13 @@
+% figwrap.tex: one figure file compiled on its own, for its SVG on the site:
+%   lualatex -jobname=<name> "\def\FIGNAME{<name>}\input{figwrap}"   (twice: tikzmark)
+% varwidth gives \linewidth the main document's text width, and the role
+% registry is loaded as in the main document, so the figure is the same. The
+% wide right border holds leaders and labels drawn as overlays, which the box
+% does not count; pdfcrop then trims the page to what is drawn.
+\documentclass[varwidth=166mm,border={6pt 6pt 120mm 6pt}]{standalone}
+\def\FIGMODE{}
+\usepackage{studyunit}
+\input{figures/roles}
+\begin{document}
+\input{figures/\FIGNAME}
+\end{document}

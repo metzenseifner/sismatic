@@ -11,7 +11,7 @@ each one with its discipline and the code that applies it.
 | allowed edges as a relation $M \subseteq K \times K$ | order theory | line []{.src-line file="nix/dependency-graph/lib.nix" start="# Principle: allowed edges are a relation"}; rule `forbidden` |
 | transitive closure by fixed-point iteration | order theory (Kleene iteration) | line []{.src-line file="nix/dependency-graph/lib.nix" start="# Principle: transitive closure by fixed-point"}; rule `unreachable` |
 | coupling and cohesion | Structured Design (Stevens, Myers, Constantine 1974) | a kind groups crates that change together; edges between kinds are the coupling |
-| acyclic dependencies | Martin, *Agile Software Development* (2002) | enforced by Cargo (run C1: [cyclic package dependency]{.quote of="C1"}) |
+| acyclic dependencies | Martin, *Agile Software Development* (2002) | enforced by Cargo (run C1: `cyclic package dependency`{.quote of="C1"}) |
 | stable dependencies, $I = C_e/(C_e+C_a)$ | Martin (2002) | line []{.src-line file="nix/dependency-graph/lib.nix" start="# Principle: stable dependencies (Martin)"}; rule `stability` |
 | stable abstractions | Martin (2002) | `sismatic-store` holds traits and pure policy and has $I =$ [0.17]{.value of="I:sismatic-store"}; not asserted |
 | interface segregation; role interface | SOLID (Martin); Fowler, bliki "RoleInterface" (2006) | line []{.src-line file="nix/dependency-graph/lib.nix" start="# Principle: interface segregation"}; the `Reconcile`{.role-port} port (@lst:reconcile) |

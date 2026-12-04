@@ -17,6 +17,13 @@ for the MkDocs Material site. Nothing generated is committed.
 | `filters/evidence.lua` | filter 2: fills evidence, values, quotes and generated tables from a unit's evidence JSON |
 | `filters/figvalues.lua` | the same for a figure's `\srcvalue`, run as `pandoc lua` |
 | `filters/numbers.lua` | filter 3: numbers sections, stanzas, tables, figures and propositions, and turns `@id` into labeled links |
+| `filters/drawn.lua` | the stage both writers share: each drawn stanza becomes a TikZ file, and the front matter's roles `figures/roles.tex` |
+| `filters/texinline.lua` | the dialect's inlines in LaTeX, shared by the drawn stage and the LaTeX writer |
+| `filters/latex.lua` | writer 1: the dialect onto `studyunit.sty`, every counter set from the numbering |
+| `filters/site.lua` | writer 2, a pandoc custom writer: Markdown for MkDocs Material, raw HTML where it has no form |
+| `figwrap.tex` | one figure compiled on its own, for its SVG |
+| `checknumbers.py` | the check that the PDF and the site show the same numbers |
+| `site/studyunit.css` | the site's form of the sty: palette, stanzas, badges |
 | `test/numbers/` | a sample that must number to `pass.expected`, and one that must fail with `fail.expected` |
 | `test/evidence/` | an evidence JSON, a sample that must fill to `pass.expected`, and one that must fail with `fail.expected` |
 | `test/anchors/` | a small repository (`root/`), a sample that must resolve to `pass.expected`, and samples that must fail with `fail.expected` and `figures-fail.expected` |
@@ -163,6 +170,7 @@ The message of M1, segment by segment.
 | `[]{.src-line file="Cargo.toml" start="…"}` | the line number of an anchor; with `end`, the range `a–b` |
 | `[]{.value of="internal-edges"}` | a value computed from the repository |
 | `[31]{.value of="internal-edges"}` | the same, and the build fails unless the value is `31` |
+| `[]{.value .code of="M1:allowedKinds"}` | a value that is code, typeset as code |
 | `[no manifest uses]{.quote of="M4"}` | text quoted from evidence `M4`; the build fails unless the evidence contains it |
 | `[Arc<dyn Trait>]{.quote file="crates/sismatic-store/src/lib.rs"}` | the same for a file |
 | ``` ``kind `inbound`,``{.quote of="M1"} ``` | a quote as inline code, for quoted text that is code or output |
@@ -237,6 +245,31 @@ lettered numbering (Appendix A, A.1). Every `@id` becomes a link to the
 element, labeled with its label; a reference to nothing, an id given twice,
 and a reference to an unnumbered heading fail the build. The build writes the
 labels to `numbers.json`, which the outputs are checked against.
+
+## The writers
+
+After numbering, `filters/drawn.lua` writes each drawn stanza as a TikZ file
+in `figures/`, so the drawing exists once: the PDF inputs it, and the site
+shows the SVG that `figwrap.tex`, `pdfcrop` and `pdftocairo` make of it, as of
+every other figure. Then two writers run on the same document.
+
+- **LaTeX** (`filters/latex.lua` with `studyunit.latex`): boxes become the
+  sty's tcolorboxes, a stanza becomes `srcstanza` with one `lstlisting` per
+  block (its own line numbers, `\srcfold` between blocks, tints through
+  `escapechar`), and LaTeX's section, stanza, table, figure and proposition
+  counters are set from `numbers.lua` before each element. The generated
+  `.tex` is a build output of its own. The PDF build fails on a line of prose
+  more than 2pt too wide; code breaks its long lines, and inline code may
+  break after `/ . _ : - [ ( =`.
+- **Site** (`filters/site.lua`, a custom writer): boxes become admonitions
+  (answers collapsed), headings carry their numbers one level down from the
+  page title, and a stanza becomes a `<figure>` whose code is HTML-escaped
+  `<pre><code>` with line numbers and tints as `<span>`s, without syntax
+  colors. Material's copy button applies to that code; the line numbers are
+  hidden while it copies (`site/studyunit.css`).
+
+`checknumbers.py` compares LaTeX's `.aux` and the site page with
+`numbers.json`; the PDF build fails on any difference.
 
 ## The lint
 

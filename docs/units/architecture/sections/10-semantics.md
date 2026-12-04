@@ -18,13 +18,13 @@ reachability rule records a decision about a whole side of the architecture.
 | Case | Verdict, with the text the check prints | Run |
 |------------------------------|------------------------------------------|------|
 | exception for an edge the matrix rejects | passes the matrix; the other rules still apply | M6, M6b |
-| exception with no edge behind it | fails the rule for stale exceptions, "[no manifest uses any more]{.quote of="M4"}" | M4 |
+| exception with no edge behind it | fails the rule for stale exceptions, `no manifest uses any more`{.quote of="M4"} | M4 |
 | dev edge to a kind in `dev-may-depend-on`{.role-allowed} | passes (`sismatic-http-api` → `sismatic-store-memory`) | M0 |
-| dev edge to a kind in neither list | fails; "[(dev)]{.quote of="B2"}" after the edge, and the list shows the union "[ports, contract, store-adapter]{.quote of="B2"}" | B2 |
-| build edge | judged with `may-depend-on`{.role-allowed} alone; "[(build)]{.quote of="B1"}" after the edge | B1 |
+| dev edge to a kind in neither list | fails; `(dev)`{.quote of="B2"} after the edge, and the list shows the union `ports, contract, store-adapter`{.quote of="B2"} | B2 |
+| build edge | judged with `may-depend-on`{.role-allowed} alone; `(build)`{.quote of="B1"} after the edge | B1 |
 | `optional = true` | counts as an edge | M8 |
 | dev-dependency of a crate on itself (`sismatic-core` enables its own `testing` feature) | not an edge (`internal` drops it); the count stays at [31]{.value of="internal-edges"} | M0 |
-| kind with an empty `may-depend-on`{.role-allowed} list | "[may depend on: (no other workspace crate)]{.quote of="M2"}" | M2 |
+| kind with an empty `may-depend-on`{.role-allowed} list | `may depend on: (no other workspace crate)`{.quote of="M2"} | M2 |
 
 : The semantics of each form, each with the run that shows it. B1 adds
 `sismatic-core` under `[build-dependencies]` of `sismatic-http-api`; B2 adds

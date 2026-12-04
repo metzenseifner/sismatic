@@ -37,7 +37,7 @@
    edge `sismatic-http-api` → `sismatic-translate` would pass the matrix and
    fail the rule `unreachable`.
 6. Both forms name the concrete adapter
-   [MemoryOutbox]{.quote file="crates/sismatic-store-memory/src/outbox.rs"}, which lives in
+   `MemoryOutbox`{.quote file="crates/sismatic-store-memory/src/outbox.rs"}, which lives in
    `sismatic-store-memory`; kind `worker` may depend on `store-adapter` only
    through `dev-may-depend-on`{.role-allowed}, so only tests of
    `sismatic-sync` can name it.

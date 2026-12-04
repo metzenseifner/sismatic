@@ -31,7 +31,7 @@ kind.
 ```
 
 ::: braces
-- `(«allowedKinds e»)` is []{.value of="M1:allowedKinds"} for the edge of M1
+- `(«allowedKinds e»)` is []{.value .code of="M1:allowedKinds"} for the edge of M1
 :::
 
 ::: caption

@@ -18,7 +18,9 @@ local DIVS = {
 -- Lists of tokens copied from an excerpt to mark it: not prose, so U skips them.
 local TOKEN_LISTS = { leaders = true, braces = true }
 local DIV_ATTRS = { title = true, of = true }
-local SPANS = { badge = true, cite = true, ["src-line"] = true, value = true, quote = true }
+local SPANS = {
+  badge = true, cite = true, ["src-line"] = true, value = true, quote = true, code = true,
+}
 local SPAN_ATTRS = { file = true, start = true, ["end"] = true, before = true, of = true }
 local LANGS = { toml = true, nix = true, rust = true, console = true, out = true, text = true }
 local BLOCK_ATTRS = {

@@ -24,7 +24,7 @@ the source that defines it; @tbl:ours lists the ones this project defines.
 | `deny.toml`, `[bans] deny = [{ crate, wrappers, reason }]`, `[[bans.features]] exact` | cargo-deny | `wrappers` "allows specific crates to have a direct dependency on the banned crate" (cargo-deny book, "bans" configuration) |
 | `checks.<system>.<name>`, `nix flake check`, `nix log` | Nix | flake outputs that `nix flake check` evaluates and builds (Nix manual, "nix flake check") |
 | `builtins.fromTOML`, `builtins.readFile`, `assert`, `throw` | Nix language | built-ins and the assert expression (Nix manual, "Built-ins", "Language") |
-| `lib.assertMsg`, `lib.all`, `lib.unique`, `lib.subtractLists`, `pkgs.runCommand` | nixpkgs | library functions; [assertMsg = pred: msg: pred \|\| throw msg]{.quote of="nixpkgs-assertmsg"} (`lib/asserts.nix`) |
+| `lib.assertMsg`, `lib.all`, `lib.unique`, `lib.subtractLists`, `pkgs.runCommand` | nixpkgs | library functions; `assertMsg = pred: msg: pred \|\| throw msg`{.quote of="nixpkgs-assertmsg"} (`lib/asserts.nix`) |
 | `craneLib.cargoClippy`, `craneLib.cargoDeny`, `filterCargoSources` | crane ([]{.value of="crane-rev"}) | the derivations behind `checks.<system>.clippy` and `.deny`; the source filter keeps every file ending in `.toml` (`lib/filterCargoSources.nix`) |
 | instability, stable dependencies; ports and adapters; outbox | literature | Martin (2002); Cockburn (2005); Richardson (@tbl:principles) |
 

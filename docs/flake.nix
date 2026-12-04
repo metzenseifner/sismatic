@@ -21,6 +21,8 @@
           src,
           workspace,
           rootValues ? { },
+          # The source revision, printed in the PDF's foot and on the page.
+          revision ? "unknown",
         }:
         import ./nix/mk-docs.nix {
           inherit
@@ -28,6 +30,7 @@
             src
             workspace
             rootValues
+            revision
             ;
           kit = ./kit;
         };

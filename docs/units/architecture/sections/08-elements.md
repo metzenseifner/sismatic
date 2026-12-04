@@ -27,8 +27,8 @@ The kind map is the function `kindOf`{.role-kind} from crate names to kind
 names, built from the `crates` lists of @lst:showmeta. It is necessary because
 every later rule asks for `kindOf`{.role-kind} of both ends of an edge, and
 `lib.head` of an empty list fails with
-[builtins.head]{.quote of="K0-nohead"}
-[called on an empty list]{.quote of="K0-nohead"}, which names no crate (run
+`builtins.head`{.quote of="K0-nohead"}
+`called on an empty list`{.quote of="K0-nohead"}, which names no crate (run
 K0-nohead). A workspace of one crate does not need it.
 
 ::: {.stanza #lst:kindmap}
@@ -74,7 +74,7 @@ for a dev edge.
 @sec:showcase walks through the matrix for one edge. The matrix is
 necessary: without it the check reduces to the kind map and the reports. M2
 shows the one row with an empty list, and the message ends in
-[(no other workspace crate)]{.quote of="M2"}, the text that `showKinds`
+`(no other workspace crate)`{.quote of="M2"}, the text that `showKinds`
 (line []{.src-line file="nix/dependency-graph/lib.nix" start="showKinds = ks:"})
 prints for `[ ]`. M8 shows that an optional dependency is judged like any
 other: the edge [sismatic-http-api]{.role-crate} →
@@ -291,8 +291,8 @@ The metadata lists both the trait and its `Dyn` alias for each port
 because clippy reports the alias only when the alias itself is listed
 (@tbl:probe). M7 grants `WriteDrain`{.role-port} to `sismatic-sync` in the
 metadata and leaves `clippy.toml` unchanged; the rule `clippy` fails, lists
-[DynWriteDrain]{.quote of="M7"} and [WriteDrain]{.quote of="M7"} under
-[extra:]{.quote of="M7"}, and prints the
+`DynWriteDrain`{.quote of="M7"} and `WriteDrain`{.quote of="M7"} under
+`extra:`{.quote of="M7"}, and prints the
 [14]{.value of="M7:block-entries"}-entry block to paste.
 
 ::: think
@@ -309,10 +309,10 @@ metadata names them so that moving the request side into a second process
 has a listed cost.
 :::
 
-`Cargo.toml` lists
-[sismatic_http_api::config::LiveConfig, sismatic_store::status::DeviceStatus]{.value of="in-process-ports"}
-under `in-process-ports`; the rule `in-process-ports` verifies only that each
-path starts with a member's name. The element is advanced and documentary: no
+Under `in-process-ports`, `Cargo.toml` lists the paths
+[sismatic_http_api::config::LiveConfig, sismatic_store::status::DeviceStatus]{.value .code of="in-process-ports"};
+the rule `in-process-ports` verifies only that each path starts with a
+member's name. The element is advanced and documentary: no
 other rule reads it, and a deployment with one process never needs it.
 
 ::: think
