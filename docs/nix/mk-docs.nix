@@ -92,6 +92,21 @@ in
     src
     ;
 
+  # The lint (kit/filters/lint.lua) on the two dialect samples: the complete
+  # one must pass, and the one with a violation per rule must fail with
+  # exactly the findings recorded next to it.
+  kit-tests = pkgs.runCommand "kit-tests" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
+    cd ${kit}/test
+    lint() { pandoc --lua-filter=${kit}/filters/lint.lua -t native -o /dev/null "$1"; }
+    lint dialect.md
+    if lint lint-fail.md 2> $TMPDIR/err; then
+      echo "lint-fail.md passed the lint"; exit 1
+    fi
+    grep -E '^[DULR] ' $TMPDIR/err > $TMPDIR/found || true
+    diff -u lint-fail.expected $TMPDIR/found
+    touch $out
+  '';
+
   # The kit's own test: a Markdown page through the template to a PDF.
   smoke = lualatex {
     name = "smoke";
