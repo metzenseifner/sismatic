@@ -163,9 +163,26 @@ local function resolve(cite)
   return out
 end
 
+-- A code block's `gap` text is Markdown in an attribute, which the walk
+-- does not see: its references become the labels themselves.
+local function resolve_gap(block)
+  local gap = block.attributes.gap
+  if not gap then
+    return nil
+  end
+  block.attributes.gap = gap:gsub("@([%w_:%-]*[%w_])", function(id)
+    if not labels[id] then
+      fail("@" .. id .. " (in a gap) refers to nothing")
+      return "@" .. id
+    end
+    return (labels[id]:gsub(" ", "\u{00A0}"))
+  end)
+  return block
+end
+
 function Pandoc(doc)
   visit_blocks(doc.blocks)
-  doc = doc:walk({ Cite = resolve })
+  doc = doc:walk({ Cite = resolve, CodeBlock = resolve_gap })
 
   local out = doc.meta.numbers and stringify(doc.meta.numbers)
   if out then

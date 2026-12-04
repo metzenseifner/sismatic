@@ -15,6 +15,10 @@ A.
 :::
 
 ::: {.stanza #lst:twice}
+```{.text gap="see @lst:nowhere"}
+x
+```
+
 ::: caption
 B.
 :::

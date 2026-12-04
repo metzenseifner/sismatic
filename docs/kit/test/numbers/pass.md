@@ -33,6 +33,10 @@ First.
 b
 ```
 
+```{.text gap="as in @lst:a"}
+c
+```
+
 ::: caption
 Second.
 :::
