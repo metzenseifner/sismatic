@@ -31,7 +31,9 @@ $-- figures/roles.tex, the role registry, is written by the drawn stage.
 $for(header-includes)$
 $header-includes$
 $endfor$
-\input{figures/roles}
+% A unit without roles (the kit's smoke test) has no figures/roles.tex; a role
+% used without it still fails, as an unknown role.
+\IfFileExists{figures/roles.tex}{\input{figures/roles}}{}
 \SUhead{Study unit · $title$}{$tag$}{$provenance$}
 \begin{document}
 \begin{center}

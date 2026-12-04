@@ -309,6 +309,47 @@ rec {
       cp ${pdf}/architecture.pdf $out/
     '';
 
+  # MathJax for the site, served from it: the nixpkgs package and its font,
+  # pinned here, so a formula makes no request to a third party.
+  mathjaxFont = pkgs.fetchurl {
+    url = "https://registry.npmjs.org/@mathjax/mathjax-newcm-font/-/mathjax-newcm-font-4.1.3.tgz";
+    hash = "sha256-h9e4acaiphadmlOsxOq2yEapy+EXUnOCJkYbtQcMi4g=";
+  };
+
+  # ---------------------------------------------------------------- the surface
+  # What the root flake uses: `site`, `pdf`, `tex` and `checks`.
+
+  # Everything the docs app installs into docs/ before MkDocs runs, at the
+  # paths the pages and mkdocs.yml name. Generated; nothing of it is committed.
+  site = pkgs.runCommand "docs-site" { } ''
+    mkdir -p $out/architecture/figures $out/stylesheets $out/javascripts/mathjax-fonts/mathjax-newcm-font
+    cp ${architecture-site}/architecture.md $out/architecture.md
+    cp ${architecture-site}/figures/*.svg $out/architecture/figures/
+    cp ${kit}/site/studyunit.css $out/stylesheets/
+    cp ${kit}/site/mathjax-config.js $out/javascripts/
+    # Without the package's symlink es5 -> . (a loop for MkDocs' copy).
+    mkdir $out/javascripts/mathjax
+    for entry in ${pkgs.mathjax}/lib/node_modules/mathjax/*; do
+      [ -L "$entry" ] || cp -r "$entry" $out/javascripts/mathjax/
+    done
+    # Its Markdown files would become pages of the site.
+    find $out/javascripts -name '*.md' -delete
+    tar xzf ${mathjaxFont} -C $TMPDIR
+    cp -r $TMPDIR/package/svg $out/javascripts/mathjax-fonts/mathjax-newcm-font/svg
+  '';
+
+  pdf = architecture-pdf;
+  tex = architecture-tex;
+
+  # Every check of the documentation; the PDF build checks prose width and
+  # that both outputs show the same numbers.
+  checks = {
+    docs-kit = kit-tests;
+    docs-lint = lint-architecture;
+    docs-smoke = smoke;
+    docs-architecture = architecture-pdf;
+  };
+
   # The kit's own test: a Markdown page through the template to a PDF.
   smoke = lualatex {
     name = "smoke";

@@ -5,6 +5,12 @@ result-*
 dist
 # MkDocs build output (`nix run .#docs`)
 /site
+# Generated into docs/ by `nix run .#docs` from docs/flake.nix: the study
+# units' pages, figures, stylesheet and MathJax.
+/docs/architecture.md
+/docs/architecture/
+/docs/stylesheets/
+/docs/javascripts/
 .claude
 rust-analyzer
 
