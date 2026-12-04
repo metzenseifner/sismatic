@@ -11,14 +11,19 @@
 # check and its documentation print the same text.
 #
 # Called as `import ./nix/dependency-graph/lib.nix { inherit lib; root = ./.; }`.
+# `readFile` and `pathExists` default to the builtins; the architecture guide
+# passes its own, which answer for a few files with changed text, to show what
+# the rules report for a changed workspace without copying it.
 {
   lib,
   root,
+  readFile ? builtins.readFile,
+  pathExists ? builtins.pathExists,
 }:
 let
   # ------------------------------------------------------------------ input
 
-  rootManifest = builtins.fromTOML (builtins.readFile (root + "/Cargo.toml"));
+  rootManifest = builtins.fromTOML (readFile (root + "/Cargo.toml"));
   arch = rootManifest.workspace.metadata.architecture;
 
   # Think: a member is a directory; its name comes from its own manifest, because
@@ -26,7 +31,7 @@ let
   members = map (
     dir:
     let
-      manifest = builtins.fromTOML (builtins.readFile (root + "/${dir}/Cargo.toml"));
+      manifest = builtins.fromTOML (readFile (root + "/${dir}/Cargo.toml"));
     in
     {
       inherit dir manifest;
@@ -268,9 +273,9 @@ let
   clippyFile = c: root + "/${dirOfCrate c}/clippy.toml";
   actualDenied =
     c:
-    if builtins.pathExists (clippyFile c) then
+    if pathExists (clippyFile c) then
       lib.sort lib.lessThan (
-        map (d: d.path) ((builtins.fromTOML (builtins.readFile (clippyFile c))).disallowed-types or [ ])
+        map (d: d.path) ((builtins.fromTOML (readFile (clippyFile c))).disallowed-types or [ ])
       )
     else
       null;
@@ -469,6 +474,9 @@ in
     ca
     showI
     table
+    forbidden
+    pathViolations
+    unstableEdges
     expectedDenied
     clippyBlock
     messages
