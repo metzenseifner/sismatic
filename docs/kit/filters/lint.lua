@@ -6,18 +6,35 @@
 --   U  untinted inline code containing a role word (not after the appendix heading)
 --   L  a code block containing a role word, with neither .roles nor a tint-* attribute
 --   R  raw LaTeX uses, when their number differs from the raw-latex entries
+--   W  a word or phrase the house style bans, in prose
 
 local stringify = pandoc.utils.stringify
 
 local DIVS = {
   tldr = true, keyidea = true, think = true, pitfall = true, answers = true,
   proposition = true, proof = true, stanza = true, caption = true,
+  drawn = true, generated = true, leaders = true, braces = true,
 }
-local DIV_ATTRS = { title = true }
-local SPANS = { badge = true, cite = true, ["src-line"] = true, value = true }
-local SPAN_ATTRS = { file = true, start = true, ["end"] = true, of = true }
+-- Lists of tokens copied from an excerpt to mark it: not prose, so U skips them.
+local TOKEN_LISTS = { leaders = true, braces = true }
+local DIV_ATTRS = { title = true, of = true }
+local SPANS = { badge = true, cite = true, ["src-line"] = true, value = true, quote = true }
+local SPAN_ATTRS = { file = true, start = true, ["end"] = true, before = true, of = true }
 local LANGS = { toml = true, nix = true, rust = true, console = true, out = true, text = true }
-local BLOCK_ATTRS = { file = true, start = true, ["end"] = true, gap = true, evidence = true }
+local BLOCK_ATTRS = {
+  file = true, start = true, ["end"] = true, before = true, gap = true, evidence = true,
+  frame = true,
+}
+
+-- Lua patterns over lowercased prose; %f[%a] anchors a word start, %f[%A] its end.
+local BANNED = {
+  "%f[%a]invocation", "%f[%a]invoked?%f[%A]", "%f[%a]invokes%f[%A]", "%f[%a]invoking%f[%A]",
+  "%f[%a]colours?%f[%A]", "%f[%a]coloured%f[%A]", "%f[%a]greys?%f[%A]", "%f[%a]misspelt%f[%A]",
+  "%f[%a]actually%f[%A]", "%f[%a]exactly%f[%A]", "%f[%a]precisely%f[%A]",
+  "%f[%a]genuinely%f[%A]", "%f[%a]simply%f[%A]", "%f[%a]critically%f[%A]",
+  "%f[%a]of course%f[%A]", "%f[%a]the whole point%f[%A]", "%f[%a]the real reason%f[%A]",
+  "%f[%a]honest answer%f[%A]",
+}
 local HEADING_CLASSES = { appendix = true, unnumbered = true }
 
 local roles = {} -- key -> true
@@ -26,6 +43,7 @@ local findings = {}
 local context = "(before the first heading)"
 local in_appendix = false
 local raw_uses = {}
+local in_tokens = false
 
 local function find(code, what)
   table.insert(findings, string.format("%s [%s] %s", code, context, what))
@@ -101,7 +119,46 @@ local function read_roles(meta)
   end)
 end
 
-local visitor = {
+-- W: banned words in the prose of one block; code, math and raw text removed.
+local function check_wording(block)
+  local prose = block:walk({
+    Code = function()
+      return {}
+    end,
+    Math = function()
+      return {}
+    end,
+    RawInline = function()
+      return {}
+    end,
+  })
+  local text = stringify(prose):lower()
+  for _, pattern in ipairs(BANNED) do
+    local s, e = text:find(pattern)
+    if s then
+      find("W", "banned wording `" .. text:sub(s, e) .. "`")
+    end
+  end
+end
+
+local visitor
+visitor = {
+  -- Top-down, so a token list can be visited with U switched off.
+  traverse = "topdown",
+
+  -- Attributes pandoc could not parse stay in the text, and the construct
+  -- silently becomes prose; a value that starts with a space does that.
+  Str = function(str)
+    -- A table caption's `{#tbl:x}` is text to pandoc; the numbering filter reads it.
+    if str.text:find("{[%.#]") and not str.text:match("^{#tbl:[%w_:%-]+}$") then
+      find("D", "attributes pandoc did not parse: `" .. str.text .. "`")
+    end
+  end,
+
+  Para = check_wording,
+  Plain = check_wording,
+  Header = check_wording,
+
   Div = function(div)
     if div.classes[1] == "lint-root" then
       return
@@ -115,6 +172,12 @@ local visitor = {
       end
     end
     check_attrs("div", div.attributes, DIV_ATTRS)
+    if TOKEN_LISTS[div.classes[1]] then
+      in_tokens = true
+      pandoc.Blocks(div.content):walk(visitor)
+      in_tokens = false
+      return div, false
+    end
   end,
 
   Span = function(span)
@@ -129,14 +192,14 @@ local visitor = {
   Code = function(code)
     local tinted = false
     for _, c in ipairs(code.classes) do
-      if role_of(c) then
+      if c == "quote" or role_of(c) then
         tinted = true
       else
         find("D", "inline code class `" .. c .. "` is not in the dialect")
       end
     end
-    check_attrs("inline code", code.attributes, {})
-    if not tinted and not in_appendix then
+    check_attrs("inline code", code.attributes, { of = true, file = true })
+    if not tinted and not in_appendix and not in_tokens then
       local w = role_word_in(code.text)
       if w then
         find("U", "untinted `" .. code.text .. "` names role word `" .. w.word .. "` (role " .. w.key .. ")")

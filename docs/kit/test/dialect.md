@@ -26,7 +26,7 @@ A summary naming [may-depend-on]{.role-allowed} and []{.role-crate}.
 A paragraph with `may-depend-on`{.role-allowed}, adjacent spans `{ `
 `from`{.role-crate} `, … }`, a badge [N]{.badge}, a citation [282]{.cite},
 a line []{.src-line file="Cargo.toml" start="[workspace.metadata.architecture]"},
-a value []{.value of="internal-edges"}, and references @lst:inbound,
+a value []{.value of="internal-edges"}, and references @lst:inbound, @lst:drawn, @tbl:instab,
 @tbl:sizes, @fig:tree, @sec:every and @prop:fixed.
 A raw use: `\allowbreak`{=latex}.
 
@@ -34,7 +34,7 @@ A raw use: `\allowbreak`{=latex}.
 ```{.toml .roles file="Cargo.toml" start="[workspace.metadata.architecture.kinds.inbound]" end="dev-may-depend-on"}
 ```
 
-```{.toml file="Cargo.toml" start="[[workspace.metadata.architecture.exceptions]]" end="reason" gap="kinds worker to root" tint-crate='[from] = "sismatic-cli"'}
+```{.toml file="Cargo.toml" start="[[workspace.metadata.architecture.exceptions]]" end="reason" gap="kinds worker to root" tint-crate='«from» = "sismatic-cli"'}
 ```
 
 ::: caption
@@ -50,6 +50,32 @@ The inbound kind and the exception, in `Cargo.toml`.
 What the check prints for F1.
 :::
 :::
+
+::: {.stanza .drawn #lst:drawn}
+```{.out evidence="M1" tint-crate="«sismatic-http-api» ->" frame="Either remove|kind, or, when"}
+```
+
+::: leaders
+- `-> «sismatic-core»` is `showEdge e`, line []{.src-line file="nix/dependency-graph/lib.nix" start="showEdge = e:"}
+- `may-depend-on` is fixed text
+:::
+
+::: braces
+- `allowedKinds e` is `[ "ports" "contract" ]`
+:::
+
+::: caption
+A drawn stanza.
+:::
+:::
+
+::: {.generated of="instability" #tbl:instab}
+::: caption
+A generated table.
+:::
+:::
+
+The graph has [31]{.value of="internal-edges"} internal edges.
 
 | Name | Size |
 |------|------|

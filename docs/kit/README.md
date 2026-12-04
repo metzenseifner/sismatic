@@ -1,7 +1,8 @@
 # The study-unit kit
 
-A study unit is one Markdown file under `docs/units/<unit>/`, with its TikZ
-figures next to it. One pandoc pipeline reads it and writes two outputs: a PDF
+A study unit is a directory `docs/units/<unit>/`: Markdown files under
+`sections/`, read in name order as one document (the front matter is in the
+first), and TikZ figures under `figures/`. One pandoc pipeline reads it and writes two outputs: a PDF
 (LaTeX through `studyunit.latex` and `studyunit.sty`, then LuaLaTeX) and a page
 for the MkDocs Material site. Nothing generated is committed.
 
@@ -12,7 +13,7 @@ for the MkDocs Material site. Nothing generated is committed.
 | `filters/lint.lua` | the dialect lint and tintlint (below); fails the build on any finding |
 | `test/smoke.md` | one page through the template, built as `smoke` |
 | `test/dialect.md` | every construct of the dialect; must lint clean |
-| `test/lint-fail.md` | one violation per lint rule; its findings must equal `test/lint-fail.expected` |
+| `test/lint-fail.md` | violations of every lint rule; its findings must equal `test/lint-fail.expected` |
 
 The build is `docs/nix/mk-docs.nix`, called by the root flake through
 `docs/flake.nix`.
@@ -69,7 +70,7 @@ A stanza is a numbered, captioned code excerpt.
 
 ````markdown
 ::: {.stanza #lst:inbound}
-```{.toml .roles file="Cargo.toml" start="[workspace.metadata.architecture.kinds.inbound]" end="dev-may-depend-on"}
+```{.toml .roles file="Cargo.toml" start="[workspace.metadata.architecture.kinds.inbound]" before="# The device side"}
 ```
 
 ::: caption
@@ -80,22 +81,68 @@ The inbound kind in `Cargo.toml`.
 
 - **Source anchors.** A code block with `file`, `start` and `end` is filled
   from the repository: the excerpt runs from the one line that contains
-  `start` to the first line after it that contains `end`. Zero or several
-  lines containing `start`, or no line after it containing `end`, fail the
-  build. `file` is relative to the repository root and must be in the docs
-  build's `src` fileset. The block's body must be empty.
+  `start` to the one line after it that contains `end`. Zero or several
+  lines containing `start`, or zero or several lines after it containing
+  `end`, fail the build, so an edit that adds a second match cannot move an
+  excerpt silently. `before="…"` in place of `end` ends the excerpt before
+  the one line after `start` that contains the text, without the blank lines
+  in front of it; it suits an excerpt whose last line repeats later in the
+  file and is followed by a unique comment or header. `file` alone is the
+  whole file, and `start` alone is one line. `file` is relative to the
+  repository root and must be in the docs build's `src` fileset. The block's body must be empty. An attribute value cannot start
+  with a space (pandoc then reads the whole construct as text, which the lint
+  reports); anchors are substrings, so leading indentation is never needed.
 - **Gaps.** Several anchored blocks in one stanza are one excerpt with folds.
-  `gap="…"` on a later block is the text of the fold line before it.
+  `gap="…"` on a later block is the text of the fold line before it. Two
+  blocks separated only by blank lines join without a fold line.
 - **Tints.** `.roles` tints every role word. `tint-<role>="…"` tints one more
-  token: the text must occur once in the excerpt, and `[…]` inside it marks
+  token: the text must occur once in its block, and `«…»` inside it marks
   the tinted part when the token needs context to be unique, as in
-  `tint-crate='[from] = "sismatic-cli"'`. Several tokens for one role are
+  `tint-crate='«from» = "sismatic-cli"'` (guillemets, because brackets and
+  braces occur in TOML, Nix and Rust). Several tokens for one role are
   separated by `|`.
-- **Evidence.** `` ```{.out evidence="F1"}`` is filled with the message the
-  check prints for mutation `F1`; the message comes from
-  `nix/dependency-graph/lib.nix`.
+- **Evidence.** `` ```{.out evidence="M1"}`` is filled with what a tool
+  printed for the run `M1`: the dependency-graph check (its message comes
+  from `nix/dependency-graph/lib.nix`), clippy or cargo-deny, run by the docs
+  build on a changed copy of the repository. Evidence takes `tint-*` and
+  `frame` like an excerpt.
 - **Language classes:** `toml`, `nix`, `rust`, `console`, `out` (tool output),
   `text`.
+
+### Drawn stanzas
+
+A stanza with the class `.drawn` is typeset as a TikZ drawing, in the PDF and,
+through the same TikZ, as an SVG on the site. Its one code block (an excerpt
+or evidence) carries the marks; each mark finds its token by text, with the
+rule of `tint-*`: zero or several matches fail the build.
+
+````markdown
+::: {.stanza .drawn #lst:anatomy}
+```{.out evidence="M1" tint-crate="«sismatic-http-api» ->" frame="Either remove|kind, or, when"}
+```
+
+::: leaders
+- `-> «sismatic-core»` is `showEdge e`, line []{.src-line file="nix/dependency-graph/lib.nix" start="showEdge = e:"}
+:::
+
+::: braces
+- `allowedKinds e` is `[ "ports" "contract" ]`
+:::
+
+::: caption
+The message of M1, segment by segment.
+:::
+:::
+````
+
+- `tint-<role>` tints the token and draws a brace labeled with the role's
+  token over its first occurrence.
+- `frame="…"` draws a gray frame around fixed text, `|`-separated.
+- `::: leaders` is a list; each item starts with the token as inline code
+  (found like a `tint-*` token, `«…»` included), and the rest of the item is
+  the label at the end of the leader line.
+- `::: braces` is a list of value braces: a token, then the value it holds
+  in the example.
 
 ### Inline
 
@@ -105,13 +152,23 @@ The inbound kind in `Cargo.toml`.
 | `[]{.role-allowed}` | the role's token, tinted |
 | `` `may-depend-on`{.role-allowed} `` | tinted inline code |
 | `[]{.src-line file="Cargo.toml" start="…"}` | the line number of an anchor; with `end`, the range `a–b` |
-| `[]{.value of="internal-edges"}` | a number computed from the repository |
+| `[]{.value of="internal-edges"}` | a value computed from the repository |
+| `[31]{.value of="internal-edges"}` | the same, and the build fails unless the value is `31` |
+| `[no manifest uses]{.quote of="M4"}` | text quoted from evidence `M4`; the build fails unless the evidence contains it |
+| `[Arc<dyn Trait>]{.quote file="crates/sismatic-store/src/lib.rs"}` | the same for a file |
+| ``` ``kind `inbound`,``{.quote of="M1"} ``` | a quote as inline code, for quoted text that is code or output |
 | `[N]{.badge}` | a badge (`N`, `F`, `A`) |
 | `[282–283]{.cite}` | a gray superscript reference |
 | `@lst:x`, `@tbl:x`, `@fig:x`, `@sec:x`, `@prop:x` | a cross-reference: "Stanza 3", "Table 2", … |
 
 A tinted code span holds one role. To tint part of a code fragment such as
 `{ from, to, kind }`, write it as adjacent code spans, one per tinted part.
+
+### Generated tables and figures
+
+`::: {.generated of="instability" #tbl:instab}` holds only a `::: caption`;
+the build puts the table or figure named by `of` in its place, computed from
+the repository.
 
 ### Headings, tables, figures
 
@@ -120,6 +177,12 @@ A tinted code span holds one role. To tint part of a code fragment such as
 - A table's caption follows it as `: The caption. {#tbl:x}`.
 - A figure is a TikZ file: `![The caption.](figures/tree.tex){#fig:tree}`.
   The PDF inputs it; the site shows the SVG compiled from the same file.
+- A figure file names repository facts with four macros, which the build
+  replaces before compiling: `\srcline{file}{start}`, `\srclines{file}{start}{end}`
+  (line numbers, found like an excerpt), `\srcvalue{id}` (a computed value)
+  and `\srcname{file}{name}` (prints `name`, and fails the build unless the
+  file contains it as a whole identifier). A macro left unreplaced is an undefined control
+  sequence, so LaTeX fails too.
 
 ### Raw LaTeX
 
@@ -139,6 +202,7 @@ same structure the writers see. Each finding is one line:
 | `U` | untinted inline code containing a role word (not checked after the appendix heading) |
 | `L` | a code block containing a role word, with neither `.roles` nor a `tint-*` attribute |
 | `R` | a raw LaTeX use, when the uses and the `raw-latex` entries differ in number |
+| `W` | a word or phrase the house style bans, in prose (code is not checked): any form of "invocation"; British spellings ("colour", "grey", "misspelt"); the intensifiers "actually", "exactly", "precisely", "genuinely", "simply", "critically", "of course", "the whole point", "the real reason", "honest answer" |
 
 Run it on a unit with
 `pandoc --lua-filter=docs/kit/filters/lint.lua -t native -o /dev/null <unit>.md`.

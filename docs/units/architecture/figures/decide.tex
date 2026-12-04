@@ -1,0 +1,25 @@
+% Decision flowchart: which mechanism for a new dependency constraint.
+\begin{tikzpicture}[
+  q/.style={draw=black,line width=.6pt,rounded corners=2pt,align=center,font=\rmfamily\small,
+    text width=42mm,inner sep=4pt},
+  a/.style={flow=tRep,font=\ttfamily\bfseries\small,text width=34mm},
+  e/.style={flowedge},
+  lab/.style={font=\rmfamily\footnotesize,fill=white,inner sep=1pt}]
+  \node[q] (q1) at (0,0) {Is the constraint between two workspace crates?};
+  \node[a] (deny) at (6.6,0) {cargo-deny\\ \texttt{wrappers} ban};
+  \node[q] (q2) at (0,-2.0) {Does it limit which items of one crate another crate may name?};
+  \node[q] (q3) at (6.6,-2.0) {Can those items move to a crate of their own without a cycle?};
+  \node[a] (split) at (6.6,-4.2) {crate split};
+  \node[a] (clippy) at (11.5,-2.0) {generated\\ \texttt{clippy.toml}};
+  \node[q] (q4) at (0,-4.2) {Does it hold for a group of crates, or for paths longer than one edge?};
+  \node[a] (check) at (0,-6.4) {the kind matrix\\ and its asserts};
+  \node[a] (one) at (6.6,-6.4) {an exception, or a\\ wrapper ban for one crate};
+  \draw[e] (q1) -- node[lab]{no} (deny);
+  \draw[e] (q1) -- node[lab]{yes} (q2);
+  \draw[e] (q2) -- node[lab]{yes} (q3);
+  \draw[e] (q3) -- node[lab]{yes} (split);
+  \draw[e] (q3) -- node[lab]{no} (clippy);
+  \draw[e] (q2) -- node[lab]{no} (q4);
+  \draw[e] (q4) -- node[lab]{yes} (check);
+  \draw[e] (q4.east) -- ++(0.6,0) |- node[lab,pos=.75]{no} (one.west);
+\end{tikzpicture}

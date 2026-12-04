@@ -102,8 +102,15 @@ in
     if lint lint-fail.md 2> $TMPDIR/err; then
       echo "lint-fail.md passed the lint"; exit 1
     fi
-    grep -E '^[DULR] ' $TMPDIR/err > $TMPDIR/found || true
+    grep -E '^[DULRW] ' $TMPDIR/err > $TMPDIR/found || true
     diff -u lint-fail.expected $TMPDIR/found
+    touch $out
+  '';
+
+  # The lint on the architecture unit: dialect, tints, raw LaTeX, wording.
+  lint-architecture = pkgs.runCommand "lint-architecture" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
+    pandoc --lua-filter=${kit}/filters/lint.lua -t native -o /dev/null \
+      ${../units/architecture/sections}/*.md
     touch $out
   '';
 

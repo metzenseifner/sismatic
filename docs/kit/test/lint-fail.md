@@ -30,6 +30,10 @@ D = 1
 
 R: `\newpage`{=latex}
 
+D: []{.src-line file="Cargo.toml" start='  x'} is text.
+
+W: the invocation of a check is, of course, colored.
+
 # Appendix {.appendix}
 
 Not reported: `may-depend-on`.

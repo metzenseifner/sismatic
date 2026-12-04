@@ -7,5 +7,8 @@ U [Violations] untinted `dev-may-depend-on = []` names role word `dev-may-depend
 L [Violations] code block names role word `may-depend-on` and has no tints
 D [Violations] `tint-nope` names role `nope`, which is not declared
 D [Violations] code block attribute `lines` is not in the dialect
+D [Violations] attributes pandoc did not parse: `[]{.src-line`
+W [Violations] banned wording `invocation`
+W [Violations] banned wording `of course`
 R Violations: inline latex `\newpage`
 R 1 raw uses, 0 entries in raw-latex
