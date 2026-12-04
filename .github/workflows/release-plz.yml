@@ -3,7 +3,9 @@ name: release-plz
 # Owns the Cargo half of releasing (see release-plz.toml): opens the version-bump
 # / changelog "release PR", and on its merge publishes sismatic-core to crates.io
 # and pushes a `v{version}` tag. That tag is the handoff to pipeline.yml, which
-# builds the wheels and publishes them to PyPI.
+# builds the wheels and publishes them to PyPI, and creates the GitHub Release
+# with every release file, the architecture guide's PDF among them
+# (release-plz.toml sets git_release_enable = false: no release is made here).
 on:
   push:
     branches: [main]

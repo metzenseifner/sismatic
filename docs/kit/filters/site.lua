@@ -439,5 +439,9 @@ function Writer(doc, opts)
   if doc.meta.provenance then
     table.insert(head, "Study unit · " .. md_escape(stringify(doc.meta.provenance)))
   end
+  -- -M pdf=<file>: the PDF of the same unit, next to the page.
+  if doc.meta.pdf then
+    table.insert(head, "[Download this guide as a PDF](" .. stringify(doc.meta.pdf) .. ")")
+  end
   return table.concat(head, "\n\n") .. "\n\n" .. blocks(doc.blocks) .. "\n"
 end

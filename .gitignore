@@ -8,6 +8,7 @@ dist
 # Generated into docs/ by `nix run .#docs` from docs/flake.nix: the study
 # units' pages, figures, stylesheet and MathJax.
 /docs/architecture.md
+/docs/architecture.pdf
 /docs/architecture/
 /docs/stylesheets/
 /docs/javascripts/

@@ -282,7 +282,8 @@ rec {
   architecture-site = pkgs.runCommand "architecture-site" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
     mkdir -p $out/figures
     pandoc -f json ${architecture-drawn}/unit.json -t ${kit}/filters/site.lua \
-      -M provenance=${pkgs.lib.escapeShellArg provenance} -o $out/architecture.md
+      -M provenance=${pkgs.lib.escapeShellArg provenance} -M pdf=architecture.pdf \
+      -o $out/architecture.md
     cp ${architecture-svg}/*.svg $out/figures/
     cp ${kit}/site/studyunit.css $out/
   '';
@@ -324,6 +325,7 @@ rec {
   site = pkgs.runCommand "docs-site" { } ''
     mkdir -p $out/architecture/figures $out/stylesheets $out/javascripts/mathjax-fonts/mathjax-newcm-font
     cp ${architecture-site}/architecture.md $out/architecture.md
+    cp ${architecture-pdf}/architecture.pdf $out/architecture.pdf
     cp ${architecture-site}/figures/*.svg $out/architecture/figures/
     cp ${kit}/site/studyunit.css $out/stylesheets/
     cp ${kit}/site/mathjax-config.js $out/javascripts/
