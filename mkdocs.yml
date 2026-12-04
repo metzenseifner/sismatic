@@ -66,5 +66,16 @@ not_in_nav: |
 # Snippets and this key are independent: mkdocs excludes the page from the
 # build, and pymdownx.snippets reads from the filesystem, so a future page
 # could still `--8<--` this one in.
+#
+# The documentation build lives in docs/ too, and none of it is a page:
+# docs/flake.nix and docs/nix/ build the study units, docs/kit/ holds their
+# template, filters and test samples, and docs/units/ holds their Markdown
+# sources, which only read as pages after the filters have run (the generated
+# pages reach the site through the `docs` app instead).
 exclude_docs: |
   container-docs.md
+  /flake.nix
+  /flake.lock
+  /kit/
+  /nix/
+  /units/

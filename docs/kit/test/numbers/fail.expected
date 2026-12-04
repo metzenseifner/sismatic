@@ -1,0 +1,4 @@
+numbers: @lst:missing refers to nothing
+numbers: @sec:quiet refers to nothing
+numbers: the id `lst:twice` is given twice
+numbers: the unnumbered heading `sec:quiet` cannot be referenced by number

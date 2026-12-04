@@ -16,6 +16,8 @@ for the MkDocs Material site. Nothing generated is committed.
 | `filters/figures.lua` | the same for a figure's `\srcline`, `\srclines` and `\srcname`, run as `pandoc lua` |
 | `filters/evidence.lua` | filter 2: fills evidence, values, quotes and generated tables from a unit's evidence JSON |
 | `filters/figvalues.lua` | the same for a figure's `\srcvalue`, run as `pandoc lua` |
+| `filters/numbers.lua` | filter 3: numbers sections, stanzas, tables, figures and propositions, and turns `@id` into labeled links |
+| `test/numbers/` | a sample that must number to `pass.expected`, and one that must fail with `fail.expected` |
 | `test/evidence/` | an evidence JSON, a sample that must fill to `pass.expected`, and one that must fail with `fail.expected` |
 | `test/anchors/` | a small repository (`root/`), a sample that must resolve to `pass.expected`, and samples that must fail with `fail.expected` and `figures-fail.expected` |
 | `test/smoke.md` | one page through the template, built as `smoke` |
@@ -222,6 +224,19 @@ filter fails on an id the evidence lacks, on a value whose written text
 differs from the computed one, on a quote the evidence does not contain, and
 on an id of the evidence the guide never uses, so the evidence holds what the
 guide shows and nothing else.
+
+## Numbering and cross-references
+
+`filters/numbers.lua` runs third. It walks the unit once in document order and
+gives each section, stanza (drawn ones included), captioned table, figure and
+proposition its number, stored on the element as the attributes `number`
+("3", "A.1") and `label` ("Stanza 3"). Both writers print those attributes,
+and neither lets LaTeX or MkDocs count on its own, so a stanza has the same
+number in the PDF and on the site. A heading with the class `appendix` starts
+lettered numbering (Appendix A, A.1). Every `@id` becomes a link to the
+element, labeled with its label; a reference to nothing, an id given twice,
+and a reference to an unnumbered heading fail the build. The build writes the
+labels to `numbers.json`, which the outputs are checked against.
 
 ## The lint
 

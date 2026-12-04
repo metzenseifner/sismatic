@@ -100,7 +100,8 @@ rec {
   # - the anchors (filters/anchors.lua, filters/figures.lua) against the small
   #   repository in test/anchors/root: the passing sample resolves to the
   #   recorded text, and the failing samples fail with the recorded errors;
-  # - the evidence filter (filters/evidence.lua) against test/evidence, the
+  # - the evidence filter (filters/evidence.lua) against test/evidence, and
+  #   the numbering filter (filters/numbers.lua) against test/numbers, the
   #   same way.
   kit-tests = pkgs.runCommand "kit-tests" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
     cd ${kit}/test
@@ -133,6 +134,11 @@ rec {
     evidence evidence/pass.md > $TMPDIR/evidence-pass
     diff -u evidence/pass.expected $TMPDIR/evidence-pass
     fails '^evidence:' evidence/fail.expected evidence evidence/fail.md
+
+    numbers() { pandoc --lua-filter=${kit}/filters/numbers.lua -t markdown --wrap=none "$1"; }
+    numbers numbers/pass.md > $TMPDIR/numbers-pass
+    diff -u numbers/pass.expected $TMPDIR/numbers-pass
+    fails '^numbers:' numbers/fail.expected numbers numbers/fail.md
     touch $out
   '';
 
@@ -193,6 +199,20 @@ rec {
         pandoc -f json ${architecture-anchors}/unit.json \
           --lua-filter=${kit}/filters/evidence.lua \
           -M evidence=${architecture-evidence}/evidence.json -M figure-ids=$TMPDIR/figure-ids \
+          -t json -o $out/unit.json
+      '';
+
+  # Filter 3 on the output of filter 2: sections, stanzas, tables, figures and
+  # propositions numbered, every cross-reference a link with its label.
+  # `numbers.json` (id -> label) is what both writers' outputs are checked
+  # against.
+  architecture-numbered =
+    pkgs.runCommand "architecture-numbered" { nativeBuildInputs = [ pkgs.pandoc ]; }
+      ''
+        mkdir $out
+        cp -r ${architecture-evidenced}/figures $out/figures
+        pandoc -f json ${architecture-evidenced}/unit.json \
+          --lua-filter=${kit}/filters/numbers.lua -M numbers=$out/numbers.json \
           -t json -o $out/unit.json
       '';
 
