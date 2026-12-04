@@ -12,12 +12,12 @@ each sits next to `flake.nix` and what reads it.
 | `nix/dependency-graph/lib.nix` | the graph, the rules and their messages | `default.nix`; the docs build |
 | `Cargo.toml`, lines []{.src-line file="Cargo.toml" start="The workspace's architecture" end="sismatic_http_api::config::LiveConfig"} | `kinds`{.role-kind}, `may-depend-on`{.role-allowed}, `port-users`{.role-port}, `exceptions`{.role-opt} | `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="rootManifest = builtins.fromTOML"} |
 | `crates/*/Cargo.toml` ([12]{.value of="crates"}) | edges [from]{.role-crate} → [to]{.role-target} | `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="manifest = builtins.fromTOML"} |
-| `crates/*/clippy.toml` ([3]{.value of="clippy-files"}) | [8, 16, 16]{.value of="denied-counts"} denied paths | clippy; `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="clippyFile = c:"} |
+| `crates/*/clippy.toml` ([3]{.value of="clippy-files"}) | denied paths per crate: []{.value of="denied-counts"} | clippy; `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="clippyFile = c:"} |
 | `deny.toml`, lines []{.src-line file="deny.toml" start="Third-party confinement" end="the clock is read by the device side"} and []{.src-line file="deny.toml" start="# that table." end="exact = true"} | third-party bans | cargo-deny, `checks.<system>.deny` |
 
 : The files of the check, by path from the directory of `flake.nix`. The
-three `clippy.toml` files belong to `sismatic-http-api`, `sismatic-sync` and
-`sismatic-intent-relay`, in that order of the denied counts. {#tbl:files}
+`clippy.toml` files are the crates' that `port-users`{.role-port} lists.
+{#tbl:files}
 
 `flake.nix` imports the check as `checks.<system>.dependency-graph`, next to
 `internal-dep-versions`, `deny`, `clippy` and the test suites. The import

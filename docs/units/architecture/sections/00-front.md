@@ -67,10 +67,15 @@ name a third. Try it:
 ```console
 nix flake check                                                    # runs dependency-graph with the rest
 nix log .#checks.aarch64-darwin.dependency-graph                  # the edge count and the instability table
-cargo tree -p sismatic-http-api -e normal,build -i sismatic-core  # error: matches no packages (no path)
-cargo tree -p sismatic-sync -e normal -i sismatic-core --depth 1  # sismatic-sync and sismatic-translate
+cargo tree -p sismatic-http-api -e normal,build -i sismatic-core  # is there a path? (run T1)
+cargo tree -p sismatic-sync -e normal -i sismatic-core --depth 1  # who uses the device model? (run T2)
 cargo clippy --workspace --all-targets -- --deny warnings         # enforces each clippy.toml
 ```
+
+Run T1 answers ``did not match any packages``{.quote of="T1"}: the request
+side has no path to the device model. Run T2 lists
+``sismatic-sync v``{.quote of="T2"} and ``sismatic-translate v``{.quote of="T2"}
+as the crates that use `sismatic-core` directly.
 :::
 
 #### Learning objectives {.unnumbered}

@@ -38,6 +38,8 @@
     }:
     let
       inherit (nixpkgs) lib;
+      # The docs input under a name no per-system binding shadows (the `docs` app).
+      docsFlake = docs;
 
       systems = lib.systems.flakeExposed;
 
@@ -157,17 +159,22 @@
           #   server_configuration.yaml  shipped config; a test checks it still loads
           #   container_*.yaml           image configs; `shipped_config_check` loads them
           # The http-ui frontend is excluded on purpose so UI edits cannot invalidate
-          # `cargoArtifacts`; it reaches Rust only via `httpUi`.
+          # `cargoArtifacts`; it reaches Rust only via `httpUi`. So is docs/, whose
+          # TOML files (inputs of the guides' evidence) would otherwise pass
+          # `filterCargoSources` and rebuild every crate on a documentation edit.
           src = lib.cleanSourceWith {
             src = ./.;
             filter =
               path: type:
-              (craneLib.filterCargoSources path type)
-              || (lib.hasInfix "/python/" path)
-              || (lib.hasInfix "/tests/fixtures/" path)
-              || (lib.hasSuffix "/server_configuration.yaml" path)
-              || (lib.hasSuffix "/container_configuration.yaml" path)
-              || (lib.hasSuffix "/container_devices.yaml" path);
+              !(lib.hasPrefix "${toString ./.}/docs" path)
+              && (
+                (craneLib.filterCargoSources path type)
+                || (lib.hasInfix "/python/" path)
+                || (lib.hasInfix "/tests/fixtures/" path)
+                || (lib.hasSuffix "/server_configuration.yaml" path)
+                || (lib.hasSuffix "/container_configuration.yaml" path)
+                || (lib.hasSuffix "/container_devices.yaml" path)
+              );
           };
 
           # Shared by every workspace member.
@@ -337,6 +344,40 @@
           '';
 
           # Data the pipeline enumerates; `legacyPackages` allows plain attrsets.
+          # Temporary (until the docs app takes the generated pages): the
+          # documentation build, reachable as .#legacyPackages.<system>.docsWip.<name>.
+          legacyPackages.docsWip = docsFlake.lib.mkDocs {
+            inherit pkgs;
+            # The files the guides quote, and no other: an edit elsewhere does
+            # not rebuild the documentation. A quote of a file missing here
+            # fails the docs build, and so does a file here that nothing quotes.
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./deny.toml
+                ./flake.nix
+                ./nix/dependency-graph/default.nix
+                ./nix/dependency-graph/lib.nix
+                ./crates/sismatic-store/src/outbox.rs
+                ./crates/sismatic-store-memory/src/outbox.rs
+                ./crates/sismatic-sync/clippy.toml
+                ./crates/sismatic-sync/src/driver.rs
+                ./docs/units/architecture/evidence/deny-only.toml
+              ];
+            };
+            # The guides' clippy, cargo-deny and cargo runs build on these.
+            workspace = {
+              inherit
+                src
+                craneLib
+                commonArgs
+                cargoArtifacts
+                ;
+            };
+            rootValues.crane-rev = builtins.substring 0 7 crane.rev;
+          };
+
           legacyPackages.ci = {
             inherit containerArches;
             registries = lib.mapAttrsToList (name: r: {
@@ -1844,32 +1885,5 @@
       devShells = project "devShells";
       checks = project "checks";
       legacyPackages = project "legacyPackages";
-
-      # Temporary (until the docs app takes the generated pages): the
-      # documentation build, reachable as .#docsWip.<system>.<name>.
-      docsWip = fmapSystems (
-        { pkgs, ... }:
-        docs.lib.mkDocs {
-          inherit pkgs;
-          # The files the guides quote, and no other: an edit elsewhere does
-          # not rebuild the documentation. A quote of a file missing here
-          # fails the docs build, and so does a file here that nothing quotes.
-          src = lib.fileset.toSource {
-            root = ./.;
-            fileset = lib.fileset.unions [
-              ./Cargo.toml
-              ./deny.toml
-              ./flake.nix
-              ./nix/dependency-graph/default.nix
-              ./nix/dependency-graph/lib.nix
-              ./crates/sismatic-store/src/outbox.rs
-              ./crates/sismatic-store-memory/src/outbox.rs
-              ./crates/sismatic-sync/clippy.toml
-              ./crates/sismatic-sync/src/driver.rs
-              ./docs/units/architecture/evidence/deny-only.toml
-            ];
-          };
-        }
-      );
     };
 }

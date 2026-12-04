@@ -1,0 +1,7 @@
+evidence: evidence R1: tint-crate token "a" occurs 2 times in its block
+evidence: evidence `R1` does not contain the quoted "the node"
+evidence: evidence `R9` is not in the evidence
+evidence: tables `t` is in the evidence but the guide never uses it
+evidence: value `count`: the guide says "30", the repository gives "31"
+evidence: values `list` is in the evidence but the guide never uses it
+evidence: values `nothing` is not in the evidence

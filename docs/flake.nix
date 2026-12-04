@@ -11,10 +11,24 @@
       # The one entry point the root flake calls. `src` is the part of the
       # repository the units may quote, as a `lib.fileset` source; a file
       # outside it is invisible to the build.
+      # `workspace` is the root's crane setup ({ src, craneLib, commonArgs,
+      # cargoArtifacts }), which the guides' clippy, cargo-deny and cargo runs
+      # build on; `rootValues` are facts only the root knows, such as the
+      # pinned crane revision.
       lib.mkDocs =
-        { pkgs, src }:
+        {
+          pkgs,
+          src,
+          workspace,
+          rootValues ? { },
+        }:
         import ./nix/mk-docs.nix {
-          inherit pkgs src;
+          inherit
+            pkgs
+            src
+            workspace
+            rootValues
+            ;
           kit = ./kit;
         };
     };

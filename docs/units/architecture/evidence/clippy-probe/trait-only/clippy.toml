@@ -1,0 +1,3 @@
+disallowed-types = [
+  { path = "ports::outbox::WriteDrain", reason = "trait-only may not drain" },
+]

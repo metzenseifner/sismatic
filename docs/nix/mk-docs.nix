@@ -2,6 +2,8 @@
 {
   pkgs,
   src,
+  workspace,
+  rootValues,
   kit,
 }:
 let
@@ -84,7 +86,7 @@ let
       mkdir $out && cp ${job}.pdf ${job}.log $out/
     '';
 in
-{
+rec {
   inherit
     texlive
     toLatex
@@ -97,7 +99,9 @@ in
   #   sample with a violation per rule fails with the recorded findings;
   # - the anchors (filters/anchors.lua, filters/figures.lua) against the small
   #   repository in test/anchors/root: the passing sample resolves to the
-  #   recorded text, and the failing samples fail with the recorded errors.
+  #   recorded text, and the failing samples fail with the recorded errors;
+  # - the evidence filter (filters/evidence.lua) against test/evidence, the
+  #   same way.
   kit-tests = pkgs.runCommand "kit-tests" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
     cd ${kit}/test
     # Fails unless "$@" fails, with stderr lines matching $pattern equal to $expected.
@@ -121,6 +125,14 @@ in
     figures() { pandoc lua ${kit}/filters/figures.lua $root anchors/figures $TMPDIR/fig $TMPDIR/used; }
     fails '^anchor:' anchors/figures-fail.expected figures
     diff -u anchors/figures.expected $TMPDIR/fig/fig.tex
+
+    evidence() {
+      pandoc --lua-filter=${kit}/filters/evidence.lua \
+        -M evidence=${kit}/test/evidence/evidence.json -t plain "$1"
+    }
+    evidence evidence/pass.md > $TMPDIR/evidence-pass
+    diff -u evidence/pass.expected $TMPDIR/evidence-pass
+    fails '^evidence:' evidence/fail.expected evidence evidence/fail.md
     touch $out
   '';
 
@@ -130,6 +142,18 @@ in
       ${../units/architecture/sections}/*.md
     touch $out
   '';
+
+  # Every tool output, number and computed table of the architecture guide
+  # (units/architecture/evidence/default.nix).
+  architecture-evidence = import ../units/architecture/evidence {
+    inherit (pkgs) lib;
+    inherit
+      pkgs
+      src
+      workspace
+      rootValues
+      ;
+  };
 
   # Filter 1 on the architecture unit: every excerpt, line number and quoted
   # file resolved against `src`, the figures' references replaced. The output
@@ -153,6 +177,23 @@ in
           echo "$unquoted"
           exit 1
         fi
+      '';
+
+  # Filter 2 on the output of filter 1: evidence, values and generated tables
+  # filled in, and the figures' values replaced; the generated figure of the
+  # kinds joins the figures. Fails on an id the evidence lacks and on an id of
+  # the evidence the guide never uses.
+  architecture-evidenced =
+    pkgs.runCommand "architecture-evidenced" { nativeBuildInputs = [ pkgs.pandoc ]; }
+      ''
+        mkdir $out
+        pandoc lua ${kit}/filters/figvalues.lua ${architecture-evidence}/evidence.json \
+          ${architecture-anchors}/figures $out/figures $TMPDIR/figure-ids
+        cp ${architecture-evidence}/figures/kinds.tex $out/figures/
+        pandoc -f json ${architecture-anchors}/unit.json \
+          --lua-filter=${kit}/filters/evidence.lua \
+          -M evidence=${architecture-evidence}/evidence.json -M figure-ids=$TMPDIR/figure-ids \
+          -t json -o $out/unit.json
       '';
 
   # The kit's own test: a Markdown page through the template to a PDF.

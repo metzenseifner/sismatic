@@ -48,7 +48,7 @@ K0-nohead). A workspace of one crate does not need it.
 :::
 
 ::: {.stanza #lst:m5}
-```{.out evidence="M5" tint-crate='no kind: «sismatic-translate»'}
+```{.out evidence="M5" tint-crate='«sismatic-translate»'}
 ```
 
 ::: caption
@@ -310,7 +310,7 @@ has a listed cost.
 :::
 
 `Cargo.toml` lists
-[sismatic_store::status::DeviceStatus, sismatic_http_api::config::LiveConfig]{.value of="in-process-ports"}
+[sismatic_http_api::config::LiveConfig, sismatic_store::status::DeviceStatus]{.value of="in-process-ports"}
 under `in-process-ports`; the rule `in-process-ports` verifies only that each
 path starts with a member's name. The element is advanced and documentary: no
 other rule reads it, and a deployment with one process never needs it.
@@ -335,7 +335,7 @@ applies the same idea to
 `all-features = true`
 (line []{.src-line file="deny.toml" start="all-features = true"}) puts
 `pyo3` into the graph cargo-deny checks; without it the `pyo3` ban would have
-no crate to judge (run P4). The element is flexible: it is borrowed
+no crate to judge. The element is flexible: it is borrowed
 (cargo-deny []{.value of="cargo-deny-version"}), and a workspace whose
 external crates are used by every crate needs none of it.
 

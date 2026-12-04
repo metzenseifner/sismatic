@@ -14,6 +14,9 @@ for the MkDocs Material site. Nothing generated is committed.
 | `filters/anchor.lua` | the anchor rule, shared by the next two |
 | `filters/anchors.lua` | filter 1: fills excerpts, writes line numbers, checks file quotes and mark tokens |
 | `filters/figures.lua` | the same for a figure's `\srcline`, `\srclines` and `\srcname`, run as `pandoc lua` |
+| `filters/evidence.lua` | filter 2: fills evidence, values, quotes and generated tables from a unit's evidence JSON |
+| `filters/figvalues.lua` | the same for a figure's `\srcvalue`, run as `pandoc lua` |
+| `test/evidence/` | an evidence JSON, a sample that must fill to `pass.expected`, and one that must fail with `fail.expected` |
 | `test/anchors/` | a small repository (`root/`), a sample that must resolve to `pass.expected`, and samples that must fail with `fail.expected` and `figures-fail.expected` |
 | `test/smoke.md` | one page through the template, built as `smoke` |
 | `test/dialect.md` | every construct of the dialect; must lint clean |
@@ -206,6 +209,19 @@ filter fills each anchored block and records its `first-line` and
 source matches `"x"` in the file). Every broken anchor is reported, then the
 build fails. The build also fails when `src` holds a file that no anchor
 quotes, so an edit to any other file never rebuilds the documentation.
+
+## The evidence filter
+
+`filters/evidence.lua` runs second, on the output of the anchor filter, with
+`-M evidence=<evidence.json>`. A unit's `evidence/default.nix` builds that
+file: the check's messages for each run, evaluated from
+`nix/dependency-graph/lib.nix` on changed copies of the manifests; the output
+of clippy, cargo-deny and cargo on changed copies of the workspace, built
+through the root's crane setup; and every computed number and table. The
+filter fails on an id the evidence lacks, on a value whose written text
+differs from the computed one, on a quote the evidence does not contain, and
+on an id of the evidence the guide never uses, so the evidence holds what the
+guide shows and nothing else.
 
 ## The lint
 

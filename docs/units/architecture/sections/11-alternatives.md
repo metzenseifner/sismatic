@@ -11,7 +11,7 @@ frames; answers in slate frames.](figures/decide.tex){#fig:decide}
 
 | Option | Built-in, borrowed, roll-your-own | Advantages | Disadvantages |
 |--------------------|------------------|------------------------------|------------------------------|
-| kind matrix in Nix (this unit) | roll-your-own on `nixpkgs.lib` | one config entry per kind covers present and future crates; paths and stability checked; the message names the fix | runs only in `nix flake check`; [499]{.value of="lines:nix/dependency-graph"} lines of Nix to maintain |
+| kind matrix in Nix (this unit) | roll-your-own on `nixpkgs.lib` | one config entry per kind covers present and future crates; paths and stability checked; the message names the fix | runs only in `nix flake check`; [507]{.value of="lines:nix/dependency-graph"} lines of Nix to maintain |
 | cargo-deny `wrappers` per workspace crate | borrowed (cargo-deny []{.value of="cargo-deny-version"}) | no new code; runs where cargo-deny already runs (run W5d) | one entry per banned crate, so a new crate needs new entries; no kinds, no paths; the message names neither kind nor allowed list |
 | `cargo tree -i` script | built-in (Cargo) | answers "is there a path" in one line | output is text for humans ("did not match any packages" means "no path"); a rule per pair |
 | Rust test over `cargo metadata` | borrowed (`cargo_metadata` or `guppy`) | runs under `cargo test`; typed graph | a crate that exists only to test the workspace; still needs the kinds written down |
