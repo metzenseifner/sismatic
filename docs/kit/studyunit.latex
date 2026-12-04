@@ -1,0 +1,31 @@
+$-- The pandoc LaTeX template of every study unit: the document class, the kit's
+$-- style file, the shims pandoc's LaTeX writer expects, and the running head.
+$-- Metadata it reads (YAML front matter of the unit):
+$--   title       the topic, printed in the head as "Study unit · <title>"
+$--   tag         a short monospace tag, printed at the right of the head
+$--   provenance  the line in the foot (source commit), set by the build
+\documentclass[paper=a4,fontsize=10.5pt,parskip=half-,headings=standardclasses]{scrartcl}
+\usepackage{studyunit}
+\usepackage{longtable,calc,graphicx}
+\makeatletter
+% Correct order of tables after \paragraph (pandoc's default template does the same).
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+% Scale an image down to the text block, never up.
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{%
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi}
+\makeatother
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+$for(header-includes)$
+$header-includes$
+$endfor$
+\SUhead{Study unit · $title$}{$tag$}{$provenance$}
+\begin{document}
+$body$
+\end{document}

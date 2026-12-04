@@ -6,6 +6,12 @@
 
     crane.url = "github:ipetkov/crane";
 
+    # The documentation build (docs/flake.nix), on this flake's nixpkgs.
+    docs = {
+      url = "path:./docs";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Toolchain version lives in rust-toolchain.toml; refresh what is
     # available with `nix flake update rust-overlay`.
     rust-overlay = {
@@ -27,6 +33,7 @@
       crane,
       rust-overlay,
       advisory-db,
+      docs,
       ...
     }:
     let
@@ -1835,5 +1842,18 @@
       devShells = project "devShells";
       checks = project "checks";
       legacyPackages = project "legacyPackages";
+
+      # Temporary (until the docs app takes the generated pages): the
+      # documentation build, reachable as .#docsWip.<system>.<name>.
+      docsWip = fmapSystems (
+        { pkgs, ... }:
+        docs.lib.mkDocs {
+          inherit pkgs;
+          src = lib.fileset.toSource {
+            root = ./.;
+            fileset = ./Cargo.toml;
+          };
+        }
+      );
     };
 }
