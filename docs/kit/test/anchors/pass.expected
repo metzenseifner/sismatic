@@ -1,0 +1,27 @@
+Whole file:
+
+    {
+      # Section one.
+      alpha = 1;
+      beta = alpha + 1;
+
+      # Section two.
+      gamma = [ "x" ];
+      delta = [ "x" ];
+
+      # Section three.
+    }
+
+From start to end, tokens once each:
+
+      # Section one.
+      alpha = 1;
+      beta = alpha + 1;
+
+From start to before, blank lines dropped:
+
+      # Section two.
+      gamma = [ "x" ];
+      delta = [ "x" ];
+
+One line: 4; a range: 6–8; a quote gamma = [ “x” ] and delta = [ "x" ];.

@@ -1520,7 +1520,9 @@
                 memberManifest = m: builtins.fromTOML (builtins.readFile (./. + "/${m}/Cargo.toml"));
 
                 # A member's dev-dependency on itself, under any table or rename.
-                isSelf = m: name: dep: (if builtins.isAttrs dep then dep.package or name else name) == (memberManifest m).package.name;
+                isSelf =
+                  m: name: dep:
+                  (if builtins.isAttrs dep then dep.package or name else name) == (memberManifest m).package.name;
 
                 deps =
                   depsIn "Cargo.toml" (cargoToml.workspace.dependencies or { })
@@ -1849,9 +1851,23 @@
         { pkgs, ... }:
         docs.lib.mkDocs {
           inherit pkgs;
+          # The files the guides quote, and no other: an edit elsewhere does
+          # not rebuild the documentation. A quote of a file missing here
+          # fails the docs build, and so does a file here that nothing quotes.
           src = lib.fileset.toSource {
             root = ./.;
-            fileset = ./Cargo.toml;
+            fileset = lib.fileset.unions [
+              ./Cargo.toml
+              ./deny.toml
+              ./flake.nix
+              ./nix/dependency-graph/default.nix
+              ./nix/dependency-graph/lib.nix
+              ./crates/sismatic-store/src/outbox.rs
+              ./crates/sismatic-store-memory/src/outbox.rs
+              ./crates/sismatic-sync/clippy.toml
+              ./crates/sismatic-sync/src/driver.rs
+              ./docs/units/architecture/evidence/deny-only.toml
+            ];
           };
         }
       );

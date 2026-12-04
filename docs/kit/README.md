@@ -11,6 +11,10 @@ for the MkDocs Material site. Nothing generated is committed.
 | `studyunit.latex` | pandoc LaTeX template: document class, style file, writer shims, running head |
 | `studyunit.sty` | the LaTeX style: fonts, palette, boxes, role registry, drawing helpers |
 | `filters/lint.lua` | the dialect lint and tintlint (below); fails the build on any finding |
+| `filters/anchor.lua` | the anchor rule, shared by the next two |
+| `filters/anchors.lua` | filter 1: fills excerpts, writes line numbers, checks file quotes and mark tokens |
+| `filters/figures.lua` | the same for a figure's `\srcline`, `\srclines` and `\srcname`, run as `pandoc lua` |
+| `test/anchors/` | a small repository (`root/`), a sample that must resolve to `pass.expected`, and samples that must fail with `fail.expected` and `figures-fail.expected` |
 | `test/smoke.md` | one page through the template, built as `smoke` |
 | `test/dialect.md` | every construct of the dialect; must lint clean |
 | `test/lint-fail.md` | violations of every lint rule; its findings must equal `test/lint-fail.expected` |
@@ -190,6 +194,18 @@ Raw LaTeX (`` `…`{=latex} `` or a `{=latex}` block) is a last resort. Every
 use needs one entry in the front matter's `raw-latex` list, giving the reason;
 the lint fails when the count of uses and the count of entries differ, and
 prints each use.
+
+## The anchor filter
+
+`filters/anchors.lua` runs first on a unit, with `-M source-root=<src>`; `src`
+is the part of the repository the root flake passes to `lib.mkDocs`, built
+with `lib.fileset` from the files the guides quote and nothing else. The
+filter fills each anchored block and records its `first-line` and
+`last-line`, replaces each `.src-line` span with its numbers, and checks each
+`.quote` that names a `file` (smart punctuation undone first, so `"x"` in the
+source matches `"x"` in the file). Every broken anchor is reported, then the
+build fails. The build also fails when `src` holds a file that no anchor
+quotes, so an edit to any other file never rebuilds the documentation.
 
 ## The lint
 

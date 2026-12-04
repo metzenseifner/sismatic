@@ -92,18 +92,35 @@ in
     src
     ;
 
-  # The lint (kit/filters/lint.lua) on the two dialect samples: the complete
-  # one must pass, and the one with a violation per rule must fail with
-  # exactly the findings recorded next to it.
+  # The kit's tests, each a sample with its recorded result:
+  # - the lint (filters/lint.lua): the complete dialect sample passes, and the
+  #   sample with a violation per rule fails with the recorded findings;
+  # - the anchors (filters/anchors.lua, filters/figures.lua) against the small
+  #   repository in test/anchors/root: the passing sample resolves to the
+  #   recorded text, and the failing samples fail with the recorded errors.
   kit-tests = pkgs.runCommand "kit-tests" { nativeBuildInputs = [ pkgs.pandoc ]; } ''
     cd ${kit}/test
+    # Fails unless "$@" fails, with stderr lines matching $pattern equal to $expected.
+    fails() {
+      local pattern=$1 expected=$2; shift 2
+      if "$@" 2> $TMPDIR/err; then
+        echo "expected a failure: $*"; exit 1
+      fi
+      grep -E "$pattern" $TMPDIR/err > $TMPDIR/found || true
+      diff -u "$expected" $TMPDIR/found
+    }
     lint() { pandoc --lua-filter=${kit}/filters/lint.lua -t native -o /dev/null "$1"; }
     lint dialect.md
-    if lint lint-fail.md 2> $TMPDIR/err; then
-      echo "lint-fail.md passed the lint"; exit 1
-    fi
-    grep -E '^[DULRW] ' $TMPDIR/err > $TMPDIR/found || true
-    diff -u lint-fail.expected $TMPDIR/found
+    fails '^[DULRW] ' lint-fail.expected lint lint-fail.md
+
+    root=${kit}/test/anchors/root
+    anchors() { pandoc --lua-filter=${kit}/filters/anchors.lua -M source-root=$root -t plain "$1"; }
+    anchors anchors/pass.md > $TMPDIR/pass
+    diff -u anchors/pass.expected $TMPDIR/pass
+    fails '^anchor:' anchors/fail.expected anchors anchors/fail.md
+    figures() { pandoc lua ${kit}/filters/figures.lua $root anchors/figures $TMPDIR/fig $TMPDIR/used; }
+    fails '^anchor:' anchors/figures-fail.expected figures
+    diff -u anchors/figures.expected $TMPDIR/fig/fig.tex
     touch $out
   '';
 
@@ -113,6 +130,30 @@ in
       ${../units/architecture/sections}/*.md
     touch $out
   '';
+
+  # Filter 1 on the architecture unit: every excerpt, line number and quoted
+  # file resolved against `src`, the figures' references replaced. The output
+  # is pandoc's JSON, the input of the next filter. The build also fails when
+  # `src` holds a file that nothing quotes, so `src` stays the smallest set
+  # whose edits change the guide.
+  architecture-anchors =
+    pkgs.runCommand "architecture-anchors" { nativeBuildInputs = [ pkgs.pandoc ]; }
+      ''
+        mkdir $out
+        pandoc --lua-filter=${kit}/filters/anchors.lua \
+          -M source-root=${src} -M used-files=$TMPDIR/used-sections \
+          -t json -o $out/unit.json ${../units/architecture/sections}/*.md
+        pandoc lua ${kit}/filters/figures.lua ${src} ${../units/architecture/figures} \
+          $out/figures $TMPDIR/used-figures
+        sort -u $TMPDIR/used-sections $TMPDIR/used-figures > $out/quoted-files
+        (cd ${src} && find . -type f | sed 's|^\./||' | sort) > $TMPDIR/src-files
+        unquoted=$(comm -23 $TMPDIR/src-files $out/quoted-files)
+        if [ -n "$unquoted" ]; then
+          echo "files in src that the unit does not quote (remove them from the fileset):"
+          echo "$unquoted"
+          exit 1
+        fi
+      '';
 
   # The kit's own test: a Markdown page through the template to a PDF.
   smoke = lualatex {
