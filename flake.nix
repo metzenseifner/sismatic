@@ -367,6 +367,9 @@
                 ./docs/units/architecture/evidence/deny-only.toml
               ];
             };
+            # The repository for what the evidence reads while evaluating
+            # (docs/units/architecture/evidence/default.nix says why).
+            repo = ./.;
             # The guides' clippy, cargo-deny and cargo runs build on these.
             workspace = {
               inherit

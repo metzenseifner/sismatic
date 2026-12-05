@@ -2,6 +2,7 @@
 {
   pkgs,
   src,
+  repo,
   workspace,
   rootValues,
   revision,
@@ -158,7 +159,7 @@ rec {
     inherit (pkgs) lib;
     inherit
       pkgs
-      src
+      repo
       workspace
       rootValues
       ;

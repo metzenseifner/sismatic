@@ -13,12 +13,15 @@
       # outside it is invisible to the build.
       # `workspace` is the root's crane setup ({ src, craneLib, commonArgs,
       # cargoArtifacts }), which the guides' clippy, cargo-deny and cargo runs
-      # build on; `rootValues` are facts only the root knows, such as the
+      # build on; `repo` is the repository as a path (the root's `./.`), from
+      # which the evidence reads while evaluating, by path arithmetic only, so
+      # nothing has to be realised first; `rootValues` are facts only the root knows, such as the
       # pinned crane revision.
       lib.mkDocs =
         {
           pkgs,
           src,
+          repo,
           workspace,
           rootValues ? { },
           # The source revision, printed in the PDF's foot and on the page.
@@ -28,6 +31,7 @@
           inherit
             pkgs
             src
+            repo
             workspace
             rootValues
             revision

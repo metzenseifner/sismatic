@@ -20,20 +20,25 @@
 {
   lib,
   pkgs,
-  # The files the guide quotes (lib.fileset), with nix/dependency-graph/lib.nix.
-  src,
   # The root's crane setup: { src, craneLib, commonArgs, cargoArtifacts }.
   workspace,
+  # The repository as a path (the root flake's `./.`). Files read while
+  # evaluating are read from it with path arithmetic, as the root's own
+  # dependency-graph check reads them: a string with store context, such as
+  # `"${src}/..."`, would have to be realised first, which `nix flake check
+  # --no-build` refuses for a filtered source.
+  repo,
   # Facts only the root flake knows, such as the pinned crane revision.
   rootValues ? { },
 }:
 let
+  # The workspace as a store path, for derivations only.
   root = workspace.src.outPath or workspace.src;
-  graphLib = src + "/nix/dependency-graph/lib.nix";
+  graphLib = repo + "/nix/dependency-graph/lib.nix";
 
   # ---------------------------------------------------------------- edits
 
-  original = file: if builtins.pathExists "${root}/${file}" then builtins.readFile "${root}/${file}" else null;
+  original = file: if builtins.pathExists (repo + "/${file}") then builtins.readFile (repo + "/${file}") else null;
   occurrences = needle: hay: builtins.length (lib.splitString needle hay) - 1;
 
   applyEdit =
@@ -64,10 +69,11 @@ let
     let
       files = filesOf edits;
       # An attribute name cannot carry the store path's string context.
-      relOf = p: builtins.unsafeDiscardStringContext (lib.removePrefix "${root}/" (toString p));
+      relOf = p: lib.removePrefix "${toString repo}/" (toString p);
     in
     import graphLib {
-      inherit lib root;
+      inherit lib;
+      root = repo;
       readFile =
         p:
         let
@@ -316,7 +322,7 @@ let
     );
 
   inherit (workspace) craneLib;
-  vendorDir = craneLib.vendorCargoDeps { src = root; };
+  vendorDir = craneLib.vendorCargoDeps { inherit (workspace) src; };
 
   # One cargo command on a tree; its output and exit status, never a failed build.
   cargoRun =
@@ -584,11 +590,11 @@ let
     )
   ) candidates;
 
-  linesOf = file: builtins.length (lib.splitString "\n" (lib.removeSuffix "\n" (builtins.readFile (src + "/${file}"))));
+  linesOf = file: builtins.length (lib.splitString "\n" (lib.removeSuffix "\n" (builtins.readFile (repo + "/${file}"))));
   principleLines =
     file:
     let
-      ls = lib.splitString "\n" (builtins.readFile (src + "/${file}"));
+      ls = lib.splitString "\n" (builtins.readFile (repo + "/${file}"));
       numbered = lib.imap1 (i: l: { inherit i l; }) ls;
     in
     join (map (x: toString x.i) (builtins.filter (x: lib.hasInfix "Principle:" x.l) numbered));
@@ -599,7 +605,7 @@ let
     e: e.from == "sismatic-http-api" && e.to == "sismatic-core"
   ) (throw "evidence: M1 has no edge") verdicts.M1.graph.internal;
   w4 = verdicts.W4.graph;
-  denyToml = builtins.fromTOML (builtins.readFile "${root}/deny.toml");
+  denyToml = builtins.fromTOML (builtins.readFile (repo + "/deny.toml"));
 
   values = rootValues // {
     crates = toString (builtins.length memberNames);
@@ -608,7 +614,7 @@ let
     rules = toString (builtins.length base.rules);
     manifests = toString (builtins.length memberNames + 1);
     clippy-files = toString (
-      builtins.length (builtins.filter (n: builtins.pathExists "${root}/${dirOf n}/clippy.toml") memberNames)
+      builtins.length (builtins.filter (n: builtins.pathExists (repo + "/${dirOf n}/clippy.toml")) memberNames)
     );
     denied-counts = join (
       map (c: "${c} ${toString (builtins.length (base.expectedDenied c))}") (
