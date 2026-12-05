@@ -138,6 +138,8 @@ pub struct Wiring {
 impl LiveFleet {
     #[must_use]
     pub fn new(wiring: Wiring) -> Self {
+        // Think: destructure `Wiring` field by field, so adding a field to it fails to compile here
+        // until `LiveFleet` decides what to do with it.
         let Wiring {
             registry,
             document,
@@ -182,6 +184,8 @@ impl LiveFleet {
     /// registry change is the fleet's business, and what becomes of a departed
     /// device's data is a policy question with a config key behind it.
     pub fn apply(&self, resolved: Resolved) -> RegistryChange {
+        // Think: bump the generation even when `change.is_nothing()`, because each subscriber's own
+        // diff decides what "nothing" means for it.
         let change = self.registry.apply(resolved);
         if change.is_nothing() {
             // Announced anyway. A subscriber's own diff is the authority on
@@ -222,6 +226,8 @@ impl LiveFleet {
         &self,
         edit: impl FnOnce(&mut RawConfig) -> Result<(), InventoryRefusal>,
     ) -> Result<Resolved, InventoryRefusal> {
+        // Principle: copy, validate, then commit: `edit` and `resolve_config` run on a clone, so a
+        // refused edit leaves `document`, the catalog and the registry unchanged.
         let mut document = self
             .document
             .lock()
@@ -286,6 +292,8 @@ impl LiveFleet {
     /// recover from a full disk. What a failed persist costs is that the change
     /// does not survive a restart, which is exactly what the log line says.
     fn persist(&self, resolved: &Resolved) {
+        // Think: a failed write is logged, not returned: the change is already live, and only its
+        // survival across a restart is lost.
         let Some(path) = &self.runtime_config_path else {
             return;
         };
@@ -316,6 +324,8 @@ impl LiveFleet {
     /// [`apply`](Self::apply)'s body, for a caller already holding the document
     /// lock.
     fn apply_locked(&self, resolved: Resolved) -> RegistryChange {
+        // Think: the caller holds the `document` lock, so the registry and the document are
+        // updated under one lock and cannot interleave with another edit.
         let change = self.registry.apply(resolved);
         self.generation
             .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -324,6 +334,8 @@ impl LiveFleet {
 
     /// The group summary the inventory routes serve for `id`, after a change.
     fn group_summary_of(resolved: &Resolved, id: &str) -> Result<GroupSummary, InventoryRefusal> {
+        // Think: read the summary from the resolved set the edit produced, so the response
+        // describes what was applied, not what was asked for.
         resolved
             .groups
             .iter()
@@ -336,6 +348,8 @@ impl LiveFleet {
 
     /// The summary the inventory routes serve for `id`, after a change.
     fn summary_of(resolved: &Resolved, id: &str) -> Result<DeviceSummary, InventoryRefusal> {
+        // Think: read the summary from the resolved set the edit produced, so the response
+        // describes what was applied, not what was asked for.
         resolved
             .devices
             .iter()
@@ -355,6 +369,8 @@ impl LiveFleet {
 /// conflict with the fleet rather than a malformed request, and a group naming
 /// a device that no longer exists is a removal this surface must refuse.
 fn refusal_of(err: ConfigError) -> InventoryRefusal {
+    // Principle: total, wildcard-free match (algebraic data types): a new `ConfigError` variant
+    // fails to compile here until someone picks the HTTP refusal it maps to.
     match err {
         ConfigError::DuplicateId(id) => InventoryRefusal::Duplicate(format!(
             "'{id}' already names a device or group; use PUT /v1/inventory/devices/{id} to \
@@ -386,6 +402,8 @@ fn refusal_of(err: ConfigError) -> InventoryRefusal {
 /// one that stated its own are the same device, and both must survive the next
 /// amendment.
 fn raw_of(config: &DeviceConfig, _defaults: &Defaults) -> RawDevice {
+    // Principle: state every key: each field is written as `Some`, so a later edit to
+    // `[defaults]` never re-resolves a device added through the API.
     RawDevice {
         id: config.id.clone(),
         host: config.host.clone(),
@@ -415,6 +433,8 @@ fn raw_of(config: &DeviceConfig, _defaults: &Defaults) -> RawDevice {
 /// The match is wildcard-free, so a third policy is a build error at this seam —
 /// the same drift sentinel `summarize_group` uses for the other direction.
 fn raw_of_group_write(id: String, write: GroupWrite) -> RawGroup {
+    // Think: copy the group write as stated, `None` included, because a group inherits nothing
+    // from `[defaults]` and the raw form is the only place a blank is kept.
     RawGroup {
         id,
         devices: write.devices,
@@ -434,6 +454,8 @@ fn raw_of_group_write(id: String, write: GroupWrite) -> RawGroup {
 /// [`resolve_config`], and re-stating any of them here would be a second place
 /// for them to drift.
 fn raw_of_write(id: String, write: DeviceWrite) -> RawDevice {
+    // Think: a field the caller left out stays `None`, so `resolve_config` fills it from
+    // `[defaults]` exactly as it would for the file.
     RawDevice {
         id,
         host: write.host,
@@ -455,6 +477,8 @@ fn raw_of_write(id: String, write: DeviceWrite) -> RawDevice {
 #[async_trait::async_trait]
 impl LiveInventory for LiveFleet {
     async fn add(&self, write: DeviceWrite) -> Result<DeviceSummary, InventoryRefusal> {
+        // Principle: one rule in one place: a duplicate id is refused by `resolve_config`, not by a
+        // second check here, and `refusal_of` maps it to the 409.
         let id = write.id.clone().ok_or_else(|| {
             InventoryRefusal::Malformed(
                 "an added device must state an `id`; the URL does not name one".to_owned(),
@@ -478,6 +502,8 @@ impl LiveInventory for LiveFleet {
         id: &str,
         write: DeviceWrite,
     ) -> Result<DeviceSummary, InventoryRefusal> {
+        // Think: overwrite the slot in place, so a replaced device keeps its position in the
+        // document and the export order is stable.
         if let Some(stated) = &write.id
             && stated != id
         {
@@ -507,6 +533,8 @@ impl LiveInventory for LiveFleet {
     }
 
     async fn remove(&self, id: &str) -> Result<Removed, InventoryRefusal> {
+        // Principle: order the effects: leave the fleet first (which stops the relay task), then
+        // cancel queued writes, so no write is claimed between the cancel and the removal.
         let target = id.to_owned();
 
         // Step one: take it out of the fleet. Everything that holds a device
@@ -555,6 +583,8 @@ impl LiveInventory for LiveFleet {
     }
 
     async fn add_group(&self, write: GroupWrite) -> Result<GroupSummary, InventoryRefusal> {
+        // Principle: one rule in one place: duplicate ids, empty groups and unknown members are all
+        // refused by `resolve_config`, not by checks here.
         let id = write.id.clone().ok_or_else(|| {
             InventoryRefusal::Malformed(
                 "an added group must state an `id`; the URL does not name one".to_owned(),
@@ -578,6 +608,8 @@ impl LiveInventory for LiveFleet {
         id: &str,
         write: GroupWrite,
     ) -> Result<GroupSummary, InventoryRefusal> {
+        // Think: overwrite the slot in place, so a replaced group keeps its position in the
+        // document.
         if let Some(stated) = &write.id
             && stated != id
         {
@@ -605,6 +637,8 @@ impl LiveInventory for LiveFleet {
     }
 
     async fn remove_group(&self, id: &str) -> Result<(), InventoryRefusal> {
+        // Think: a group owns no queue, so removal cancels nothing; only its expectations go,
+        // through `forget_group`.
         let target = id.to_owned();
 
         self.amend(move |document| {
@@ -633,6 +667,8 @@ impl LiveInventory for LiveFleet {
     }
 
     async fn export(&self, query: &ExportQuery) -> Result<String, InventoryRefusal> {
+        // Think: export the resolved fleet, sorted by id, and promote only fields whose `disabled`
+        // flag is set, so a field still being counted is not written down.
         // The *resolved* fleet, not the raw document: an export states every key
         // explicitly, and only resolution knows what the blanks became.
         let devices: Vec<DeviceConfig> = self
@@ -675,6 +711,8 @@ impl LiveInventory for LiveFleet {
     }
 
     async fn reset(&self) -> Result<sismatic_api_types::DeviceList, InventoryRefusal> {
+        // Principle: validate before change: the reloaded file is resolved before `document` is
+        // replaced, so a bad file leaves the running fleet as it was.
         let reloaded = load_raw(&self.config_path).map_err(|e| {
             InventoryRefusal::Source(format!("reading {}: {e}", self.config_path.display()))
         })?;
@@ -742,6 +780,8 @@ impl FleetHandle {
     /// behind.
     #[instrument(name = "fleet_shutdown", skip(self))]
     pub async fn shutdown(self) {
+        // Think: cancel, then await the task, which drops the keepalive and drains the relay
+        // before it returns.
         self.cancel.cancel();
         // An `Err` here is a panicked reconciler, which has already taken its
         // handles with it and left nothing to drain.
@@ -759,6 +799,8 @@ pub fn spawn(
     keepalive: SisKeepalive,
     generation: watch::Receiver<u64>,
 ) -> FleetHandle {
+    // Think: one task owns the relay handle and the keepalive, so applying a fleet change needs
+    // no lock shared with request handlers.
     let cancel = CancellationToken::new();
     let task = tokio::spawn(reconcile(
         registry,
@@ -779,6 +821,8 @@ async fn reconcile(
     mut generation: watch::Receiver<u64>,
     cancel: CancellationToken,
 ) {
+    // Principle: one owner for mutable state (actor style): only this task calls
+    // `relay.apply` and `keepalive.apply`, each time the generation moves.
     // So a generation published between `spawn` and the first `changed()` is not
     // applied twice — the same reason the sync supervisor does this.
     generation.borrow_and_update();
@@ -891,6 +935,8 @@ struct ExportGroup {
 /// loader still reads, rather than something that silently round-trips as the
 /// wrong format.
 fn format_of(path: &Path) -> ExportFormat {
+    // Think: pick the format from the file extension, defaulting to TOML, the format of
+    // the default `devices.toml`.
     match path.extension().and_then(|e| e.to_str()) {
         Some("json") => ExportFormat::Json,
         Some("yaml" | "yml") => ExportFormat::Yaml,
@@ -910,6 +956,8 @@ fn render(
     promoted: &BTreeMap<String, Vec<String>>,
     query: &ExportQuery,
 ) -> Result<String, InventoryRefusal> {
+    // Principle: round trip: the barrier uses the file's spelling and every format has an arm
+    // core's loader reads, so an export loads back through that loader.
     let document = ExportDocument {
         defaults: ExportDefaults::default(),
         devices: fleet

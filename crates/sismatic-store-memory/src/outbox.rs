@@ -1,5 +1,5 @@
-//! An in-memory outbox: the [`WriteSubmit`] / [`WriteLog`] /
-//! [`WriteDrain`] trio the write side runs on today, plus the [`GroupState`]
+//! An in-memory outbox: the [`WriteSubmit`] / [`WriteLog`] / [`WriteDrain`] /
+//! [`Reconcile`] ports the write side runs on today, plus the [`GroupState`]
 //! read the group routes answer from.
 //!
 //! # Shape
@@ -90,7 +90,7 @@ use sismatic_api_types::{
 };
 use sismatic_store::group::{GroupState, expects};
 use sismatic_store::outbox::{
-    BarrierPolicy, Claim, Outcome, Submission, SubmitError, Verb, WriteDrain, WriteLog,
+    BarrierPolicy, Claim, Outcome, Reconcile, Submission, SubmitError, Verb, WriteDrain, WriteLog,
     WriteSubmit, admit, epoch_of, opens_recording, reconcile, retryable, rollback,
 };
 use sismatic_store::{ReadError, WriteError};
@@ -127,6 +127,8 @@ struct DeviceLog {
 /// a claim about a device that only this adapter is in a position to make.
 impl Default for DeviceLog {
     fn default() -> Self {
+        // Think: idle at epoch 0 with empty queues: an unknown device and one never asked to do
+        // anything are indistinguishable to this port.
         Self {
             desired_recording_state: DesiredRecordingState::Idle,
             epoch: 0,
@@ -237,6 +239,7 @@ impl MemoryOutbox {
     /// a silent, plausible-looking wrong answer. A `0` passed here is read as
     /// `1`, since "try it zero times" is not a thing a caller can mean.
     pub fn with_max_attempts(max_attempts: u32) -> Self {
+        // Think: `max(1)` reads a `0` as one try, so the retry arm of `settle` stays reachable.
         Self {
             state: Arc::default(),
             records: Arc::default(),
@@ -303,6 +306,8 @@ impl MemoryOutbox {
 /// caller and not a reason to lose a write, and the fallback is the behaviour
 /// the field was added to improve on rather than a new failure mode.
 fn delay_from(at: &Timestamp, delay: Duration) -> Timestamp {
+    // Principle: degrade, never drop a write: an unparseable `at` or `delay` returns `at`
+    // unchanged, which means "retry now", instead of an error.
     let Ok(parsed) = DateTime::parse_from_rfc3339(at.as_str()) else {
         return at.clone();
     };
@@ -318,6 +323,8 @@ fn delay_from(at: &Timestamp, delay: Duration) -> Timestamp {
 /// answer: an unreadable clock should leave the barrier waiting for a real
 /// member rather than fire the timeout policy on a parsing accident.
 fn elapsed_past(armed_at: &Timestamp, timeout: Duration, now: &Timestamp) -> bool {
+    // Think: answer `false` on any parse failure, so an unreadable clock leaves the barrier
+    // waiting rather than firing the timeout policy.
     let (Ok(armed), Ok(now)) = (
         DateTime::parse_from_rfc3339(armed_at.as_str()),
         DateTime::parse_from_rfc3339(now.as_str()),
@@ -344,6 +351,8 @@ impl WriteSubmit for MemoryOutbox {
             )));
         }
 
+        // Principle: all-or-nothing admission (atomicity): one `state` guard spans every
+        // target, and nothing is recorded until every member has passed `admit`.
         // The whole critical section, and for a group it spans every member.
         // Nothing between the first admission check and the last queue push can
         // observe a half-applied submission — which is what makes "the device
@@ -503,6 +512,8 @@ impl MemoryOutbox {
     /// retried group request is answered with the whole batch rather than the
     /// one member whose key matched.
     fn batch_acceptances(&self, state: &State, batch: &BatchId) -> Vec<Accepted> {
+        // Think: for each member, the newest row whose `batch` is this one, so a replayed group
+        // request is answered with every row it was first given.
         let Some(entry) = state.batches.get(batch) else {
             return Vec::new();
         };
@@ -544,6 +555,8 @@ impl MemoryOutbox {
     /// [`cancel_queued`](Self::cancel_queued) is: the relay must not be able to
     /// do this, and the composition root is holding this adapter already.
     pub fn forget_group(&self, device_group: &str) -> u64 {
+        // Think: remove only the group's expectations; armed batches and queued rows belong to
+        // devices, which remain.
         let mut state = self.state();
         state
             .groups
@@ -578,6 +591,8 @@ impl MemoryOutbox {
     ///
     /// [`WriteDrain`]: sismatic_store::outbox::WriteDrain
     pub fn cancel_queued(&self, device: &str, reason: &str) -> u64 {
+        // Principle: cancel, never delete: each row becomes `Canceled` with a reason and stays
+        // readable, so a caller polling its write learns why instead of getting a 404.
         let mut state = self.state();
 
         let Some(log) = state.logs.get_mut(device) else {
@@ -622,6 +637,8 @@ fn cancel_batch(
     batch: &BatchId,
     reason: &str,
 ) -> u64 {
+    // Think: partition each member's queue into this batch's rows and the rest, keep the rest
+    // in order, and cancel only rows still `Pending`.
     let Some(entry) = state.batches.remove(batch) else {
         return 0;
     };
@@ -661,6 +678,7 @@ impl WriteLog for MemoryOutbox {
     }
 
     async fn writes_for(&self, device: DeviceId) -> Result<Vec<WriteRecord>, ReadError> {
+        // Think: walk `history` in reverse, so the newest write comes first as the port promises.
         let state = self.state();
         let Some(log) = state.logs.get(&device) else {
             return Ok(Vec::new());
@@ -677,6 +695,8 @@ impl WriteLog for MemoryOutbox {
         &self,
         device: DeviceId,
     ) -> Result<DeviceDesiredRecordingState, ReadError> {
+        // Think: an unknown device reads as `Idle` at epoch 0, the same answer `DeviceLog::default`
+        // would give.
         let state = self.state();
         let (desired_recording_state, epoch) = state
             .logs
@@ -707,6 +727,7 @@ impl GroupState for MemoryOutbox {
         group: GroupId,
         field: FieldName,
     ) -> Result<Option<GroupExpectation>, ReadError> {
+        // Think: a group or field never told anything is `Ok(None)`; absence is not an error.
         Ok(self
             .state()
             .groups
@@ -715,6 +736,7 @@ impl GroupState for MemoryOutbox {
     }
 
     async fn expected_all(&self, group: GroupId) -> Result<Vec<GroupExpectation>, ReadError> {
+        // Think: `BTreeMap` iterates in key order, which is the field order the port promises.
         // `BTreeMap`'s iteration order *is* the field ordering the port
         // promises, so there is nothing to sort here.
         Ok(self
@@ -747,6 +769,8 @@ impl WriteDrain for MemoryOutbox {
         device: DeviceId,
         at: Timestamp,
     ) -> Result<Option<Claim>, WriteError> {
+        // Principle: per-device FIFO (Polling Consumer, Hohpe and Woolf): peek the head and
+        // never skip it; a batched or backed-off head blocks the queue, so nothing overtakes it.
         let mut state = self.state();
 
         // Peek rather than pop: a batched row at the head must stay there until
@@ -805,6 +829,8 @@ impl WriteDrain for MemoryOutbox {
     }
 
     async fn settle(&self, id: WriteId, outcome: Outcome, at: Timestamp) -> Result<(), WriteError> {
+        // Principle: lock ordering (deadlock avoidance): learn the device and release `records`
+        // before taking `state`, so every method takes `state` first.
         // Read the device and release, so the guards below are taken in the
         // `state`-then-`records` order every other method uses.
         let device = self
@@ -868,22 +894,9 @@ impl WriteDrain for MemoryOutbox {
         Ok(())
     }
 
-    async fn observe(&self, device: DeviceId, observed: RecordingState) -> Result<(), WriteError> {
-        let mut state = self.state();
-        let log = state.logs.entry(device).or_default();
-        let before = log.desired_recording_state;
-        let after = reconcile(before, observed);
-        // A recording started from the front panel opens a take this process
-        // never admitted, and the metadata of the previous one is sealed by it
-        // just the same.
-        if opens_recording(before, after) {
-            log.epoch += 1;
-        }
-        log.desired_recording_state = after;
-        Ok(())
-    }
-
     async fn in_flight(&self, device: DeviceId) -> Result<Vec<WriteRecord>, WriteError> {
+        // Think: filter `history` by status `InFlight`; these are the rows a previous process
+        // claimed and never settled.
         let state = self.state();
         let Some(log) = state.logs.get(&device) else {
             return Ok(Vec::new());
@@ -897,6 +910,32 @@ impl WriteDrain for MemoryOutbox {
     }
 }
 
+#[async_trait::async_trait]
+impl Reconcile for MemoryOutbox {
+    async fn reconcile(
+        &self,
+        device: DeviceId,
+        observed: RecordingState,
+    ) -> Result<(), WriteError> {
+        // Principle: separate policy from mechanism: the pure `outbox::reconcile` decides the
+        // state; this method applies it and advances the epoch when a new take opens.
+        let mut state = self.state();
+        let log = state.logs.entry(device).or_default();
+        let before = log.desired_recording_state;
+        // The free function `outbox::reconcile`, not this method: the policy
+        // table is pure and shared by every adapter.
+        let after = reconcile(before, observed);
+        // A recording started from the front panel opens a take this process
+        // never admitted, and the metadata of the previous one is sealed by it
+        // just the same.
+        if opens_recording(before, after) {
+            log.epoch += 1;
+        }
+        log.desired_recording_state = after;
+        Ok(())
+    }
+}
+
 impl MemoryOutbox {
     /// Pop `device`'s head and mark it in flight. The caller has already
     /// established that the head is due and claimable.
@@ -906,6 +945,8 @@ impl MemoryOutbox {
         device: &DeviceId,
         at: &Timestamp,
     ) -> Result<Option<WriteRecord>, WriteError> {
+        // Think: pop the head, mark it `InFlight`, and count the attempt; the caller has already
+        // checked that the head is due and claimable.
         let Some(log) = state.logs.get_mut(device) else {
             return Ok(None);
         };
@@ -932,6 +973,8 @@ impl MemoryOutbox {
     /// back — a start that never reached a device must stop freezing that
     /// device's metadata.
     fn fail_head(&self, state: &mut State, device: &DeviceId, at: &Timestamp) {
+        // Think: fail without a dispatch and without spending a retry, then roll back the desired
+        // state as `settle` does for a terminal failure.
         let Some(log) = state.logs.get_mut(device) else {
             return;
         };
@@ -962,6 +1005,8 @@ impl MemoryOutbox {
         device: &DeviceId,
         at: &Timestamp,
     ) -> BatchStep {
+        // Principle: recompute, do not accumulate: `ready` is rebuilt from the live queues on each
+        // tick, so a member overtaken by a retry stops counting as ready.
         let Some(batch) = state.batches.get(batch_id).cloned() else {
             // No batch behind the id. "Wait" rather than "dispatch alone": a
             // batched row whose rendezvous has vanished must not go out on its
@@ -1026,6 +1071,8 @@ impl MemoryOutbox {
         batch_id: &BatchId,
         at: &Timestamp,
     ) -> bool {
+        // Think: ready means this batch's row is at the head of the member's queue and its
+        // `not_before` has passed.
         let Some(head) = state
             .logs
             .get(member)
@@ -1523,7 +1570,7 @@ mod tests {
         let outbox = outbox();
         assert!(submit(&outbox, "before", title("a")).await.is_ok());
         outbox
-            .observe(DEV.to_owned(), RecordingState::Started)
+            .reconcile(DEV.to_owned(), RecordingState::Started)
             .await
             .unwrap();
         assert!(submit(&outbox, "after", title("b")).await.is_err());
@@ -1537,7 +1584,7 @@ mod tests {
             .await
             .unwrap();
         outbox
-            .observe(DEV.to_owned(), RecordingState::Unknown)
+            .reconcile(DEV.to_owned(), RecordingState::Unknown)
             .await
             .unwrap();
         assert_eq!(

@@ -1,0 +1,7 @@
+disallowed-types = [
+  { path = "ports::outbox::WriteDrain", reason = "consumer may not drain" },
+  { path = "ports::outbox::DynWriteDrain", reason = "consumer may not drain" },
+]
+disallowed-methods = [
+  { path = "ports::outbox::WriteDrain::claim", reason = "consumer may not drain" },
+]

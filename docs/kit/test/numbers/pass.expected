@@ -1,0 +1,52 @@
+# One {#sec:one number="1" label="Section 1"}
+
+See [Section 2](#sec:two), [Section 2.1](#sec:sub), [Stanza 1](#lst:a), [Stanza 2](#lst:b), [Table 1](#tbl:t), [Figure 1](#fig:f), [Proposition 1](#prop:p) and [Appendix A](#sec:app).
+
+:::: {#lst:a .stanza number="1" label="Stanza 1"}
+``` text
+a
+```
+
+::: caption
+First.
+:::
+::::
+
+#### Not numbered {#not-numbered .unnumbered}
+
+  x
+  ---
+  1
+
+  : A table. {#tbl:t}
+
+# Two {#sec:two number="2" label="Section 2"}
+
+## Sub {#sec:sub number="2.1" label="Section 2.1"}
+
+:::: {#lst:b .stanza .drawn number="2" label="Stanza 2"}
+``` text
+b
+```
+
+``` {.text gap="as in Stanza 1"}
+c
+```
+
+::: caption
+Second.
+:::
+::::
+
+<figure id="fig:f" data-number="1" data-label="Figure 1">
+<embed src="figures/f.tex" />
+<figcaption aria-hidden="true">A figure.</figcaption>
+</figure>
+
+::: {#prop:p .proposition title="A claim" number="1" label="Proposition 1"}
+Claim.
+:::
+
+# Sources {#sec:app .appendix number="A" label="Appendix A"}
+
+## Part {#sec:part number="A.1" label="Appendix A.1"}

@@ -1,0 +1,11 @@
+# The clippy probe of the architecture guide (table "What clippy::disallowed_types
+# reports"). The docs build runs `cargo clippy --workspace` on it and maps each
+# diagnostic to the `row_*` function it points into.
+[workspace]
+members = ["ports", "consumer", "trait-only", "control"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false

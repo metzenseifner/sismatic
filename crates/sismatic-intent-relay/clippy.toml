@@ -1,0 +1,22 @@
+# Generated from [workspace.metadata.architecture.port-users] in the root
+# Cargo.toml and checked by `dependency-graph` in flake.nix: this crate may
+# name only the store ports its entry there lists. Edit that entry, then copy
+# the block the check prints.
+disallowed-types = [
+  { path = "sismatic_store::DynReadStore", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::DynWriteStore", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::ReadStore", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::WriteStore", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::catalog::DeviceCatalog", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::catalog::DynDeviceCatalog", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::group::DynGroupState", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::group::GroupState", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::lifecycle::DynLifecycle", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::lifecycle::Lifecycle", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::outbox::DynWriteLog", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::outbox::DynWriteSubmit", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::outbox::WriteLog", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::outbox::WriteSubmit", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::status::DeviceStatus", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+  { path = "sismatic_store::status::DynDeviceStatus", reason = "sismatic-intent-relay may name only: WriteDrain, Reconcile" },
+]

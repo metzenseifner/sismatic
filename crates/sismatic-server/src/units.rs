@@ -50,6 +50,8 @@ use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 /// Returns a message naming the offending text, phrased for a startup log an
 /// operator reads once and has to act on without a manual.
 pub fn duration(text: &str) -> Result<Duration, String> {
+    // Think: a bare integer is seconds and is tried before `humantime`, which requires a unit
+    // and would reject the `0` sentinel.
     let text = text.trim();
 
     // Ahead of `humantime`, and not merely as a shortcut: it requires a unit,
@@ -77,6 +79,8 @@ pub fn duration(text: &str) -> Result<Duration, String> {
 ///
 /// Returns a message naming the offending text and listing the suffixes.
 pub fn bytes(text: &str) -> Result<u64, String> {
+    // Think: split at the first character that is neither a digit nor `.`; integers take the
+    // exact `checked_mul` path, and only a decimal goes through `f64`.
     let text = text.trim();
     let bad = |what: &str| {
         format!(
@@ -154,6 +158,8 @@ pub fn bytes(text: &str) -> Result<u64, String> {
 /// suffixes mean and the ones a `MemoryMax=` beside this config is written in.
 #[must_use]
 pub fn format_bytes(bytes: u64) -> String {
+    // Think: the largest binary unit that divides `bytes` exactly, so the output parses back
+    // through `bytes` to the same number.
     // Largest first, so 1 GiB is `1GiB` rather than `1024MiB`.
     const UNITS: [(u64, &str); 4] = [
         (1 << 40, "TiB"),
@@ -185,6 +191,8 @@ pub fn format_bytes(bytes: u64) -> String {
 ///
 /// Returns a message naming the offending text and both accepted forms.
 pub fn instant(text: &str) -> Result<DateTime<Utc>, String> {
+    // Think: RFC 3339 first, then a bare date read as midnight UTC; anything else is refused
+    // with one example of each.
     let text = text.trim();
 
     if let Ok(stamped) = DateTime::parse_from_rfc3339(text) {

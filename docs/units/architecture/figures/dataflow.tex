@@ -1,0 +1,42 @@
+% Data flow of nix/dependency-graph: values in frames, producing functions on
+% the arrows. \srcline, \srclines, \srcvalue and \srcname are replaced by the
+% docs build before LaTeX runs (docs/kit/README.md, "Headings, tables, figures").
+\begin{tikzpicture}
+  \def\cx{5.4cm}
+  % main column
+  \node[flow=tRep] (toml) at (0,0) {\srcvalue{manifests} Cargo.toml};
+  \node[flow=tRep] (arch) at (0,-1.6) {\srcname{nix/dependency-graph/lib.nix}{arch}, \srcname{nix/dependency-graph/lib.nix}{members}};
+  \node[flow=tRep] (edges) at (0,-3.0) {\srcname{nix/dependency-graph/lib.nix}{edges}};
+  \node[flow=tRep] (internal) at (0,-4.4) {\srcname{nix/dependency-graph/lib.nix}{internal}};
+  \node[flow=tRep] (linking) at (0,-5.8) {\srcname{nix/dependency-graph/lib.nix}{linking}};
+  \node[flow=tRep] (ok) at (0,-8.4) {dependency-graph-ok};
+  \node[flow=black] (table) at (0,-9.9) {\srcvalue{internal-edges} edges, \srcvalue{crates} crates,\\ instability table};
+  % right column: clippy.toml and the failures
+  \node[flow=tRep, anchor=west] (clip) at (\cx,0) {\srcvalue{clippy-files} clippy.toml};
+  \node[flow=black, dashed, anchor=west] (e4) at (\cx,-1.6) {\srcname{nix/dependency-graph/lib.nix}{clippyMismatches} $\to$ throw};
+  \node[flow=black, dashed, anchor=west] (e1) at (\cx,-4.4) {\srcname{nix/dependency-graph/lib.nix}{forbidden} $\to$ throw};
+  \node[flow=black, dashed, anchor=west] (e2) at (\cx,-5.8) {\srcname{nix/dependency-graph/lib.nix}{pathViolations} $\to$ throw};
+  \node[flow=black, dashed, anchor=west] (e3) at (\cx,-7.0) {\srcname{nix/dependency-graph/lib.nix}{unstableEdges} $\to$ throw};
+  \node[flow=black, anchor=west] (e5) at (\cx,-8.4) {clippy::disallowed\_types};
+
+  \draw[flowedge] (toml) -- node[flowlabel,right,above=0pt,anchor=west,xshift=2pt]{builtins.fromTOML\cites{\srcline{nix/dependency-graph/lib.nix}{rootManifest = builtins.fromTOML}, \srcline{nix/dependency-graph/lib.nix}{manifest = builtins.fromTOML}}} (arch);
+  \draw[flowedge] (arch) -- node[flowlabel,anchor=west,xshift=2pt]{\srcname{nix/dependency-graph/lib.nix}{tablesOf}, \srcname{nix/dependency-graph/lib.nix}{depName}\cites{\srclines{nix/dependency-graph/lib.nix}{tablesOf =}{) members}}} (edges);
+  \draw[flowedge] (edges) -- node[flowlabel,anchor=west,xshift=2pt]{filter isMember\cites{\srcline{nix/dependency-graph/lib.nix}{internal = builtins.filter}}} (internal);
+  \draw[flowedge] (internal) -- node[flowlabel,anchor=west,xshift=2pt]{filter (kind != dev)\cites{\srcline{nix/dependency-graph/lib.nix}{linking = builtins.filter}}} (linking);
+  \draw[flowedge] (linking) -- node[flowlabel,anchor=west,xshift=2pt,pos=.86]{every rule holds:\\ pkgs.runCommand\cites{default.nix \srcline{nix/dependency-graph/default.nix}{pkgs.runCommand "dependency-graph-ok"}}} (ok);
+  \draw[flowedge] (ok) -- node[flowlabel,anchor=west,xshift=2pt]{nix log} (table);
+
+  \draw[flowedge] (arch.east) -- node[flowlabel]{\srcname{nix/dependency-graph/lib.nix}{expectedDenied}\cites{\srcline{nix/dependency-graph/lib.nix}{expectedDenied =}}} (e4.west);
+  \draw[flowedge] (clip) -- node[flowlabel,anchor=west,xshift=2pt]{\srcname{nix/dependency-graph/lib.nix}{actualDenied}\cites{\srcline{nix/dependency-graph/lib.nix}{actualDenied =}}} (e4);
+  \draw[flowedge] (internal.east) -- node[flowlabel]{not allowed\cites{\srclines{nix/dependency-graph/lib.nix}{allowed = e: builtins.elem}{forbidden = builtins.filter (e: !(allowed e))}}} (e1.west);
+  \draw[flowedge] (linking.east) -- node[flowlabel]{\srcname{nix/dependency-graph/lib.nix}{reachable}\cites{\srcline{nix/dependency-graph/lib.nix}{grow =}}} (e2.west);
+  \draw[flowedge] ([yshift=-3pt]linking.south east) |- node[flowlabel,pos=.72]{\srcname{nix/dependency-graph/lib.nix}{ce}, \srcname{nix/dependency-graph/lib.nix}{ca}\cites{\srclines{nix/dependency-graph/lib.nix}{ce = n:}{unstableEdges = builtins.filter}}} (e3.west);
+  \draw[flowedge] (clip.east) -- (10.8cm,0) |- node[flowlabel,pos=.25,anchor=west,xshift=2pt,align=left]{cargo\\ clippy} (e5.east);
+
+  \draw[tRep!60,line width=1.1pt,decorate,decoration={brace,amplitude=7pt,raise=8pt,mirror}]
+    ([xshift=-2pt]toml.north west) -- ([xshift=-2pt]linking.south west)
+    node[midway,left=17pt,font=\rmfamily\small,align=right]{evaluation\\ time, pure};
+  \draw[black!60,line width=1.1pt,decorate,decoration={brace,amplitude=7pt,raise=8pt,mirror}]
+    ([xshift=-2pt]ok.north west) -- ([xshift=-2pt]table.south west)
+    node[midway,left=17pt,font=\rmfamily\small,align=right]{build time,\\ effect};
+\end{tikzpicture}

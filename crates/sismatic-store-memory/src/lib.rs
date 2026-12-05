@@ -162,6 +162,8 @@ impl MemoryStore {
     /// the first.
     #[must_use]
     pub fn with_budget(budget: Option<u64>) -> Self {
+        // Principle: make illegal states unrepresentable: `Option<u64>` keeps "no cap" (`None`)
+        // apart from "a cap of zero bytes", which a zero sentinel would merge.
         Self {
             latest: Arc::new(DashMap::new()),
             history: Arc::new(DashMap::new()),
@@ -194,6 +196,8 @@ impl MemoryStore {
     /// under the old figure is gone — so this returns `0` and the store simply
     /// grows back into the room.
     pub fn set_budget(&self, budget: Option<u64>) -> u64 {
+        // Think: `recap` claims the slots under the ledger lock, and `drop_front` removes them
+        // after it is released, the order every eviction in this file follows.
         let evicted = self.ledger.recap(budget);
         let entries = evicted.len() as u64;
         self.drop_front(&evicted);
@@ -219,6 +223,8 @@ impl MemoryStore {
     /// Idempotent: a device with nothing stored is a no-op reporting zero, so a
     /// removal path need not ask first.
     pub fn forget_device(&self, device: &str) -> u64 {
+        // Think: remove `latest` first, because its bytes must be known before the ledger can
+        // be told about them.
         // `latest` first, because its bytes have to be known before the ledger
         // can be told about them, and removing it is what makes them knowable.
         let dropped_latest = self
@@ -248,6 +254,8 @@ impl MemoryStore {
     /// would be a panic that unwinds a poll loop over an accounting discrepancy
     /// of a few dozen bytes.
     fn drop_front(&self, slots: &[Slot]) {
+        // Principle: fail soft on bookkeeping drift: a missing series is skipped with `continue`
+        // rather than unwrapped, so an estimate error never unwinds a poll loop.
         for slot in slots {
             let Some(mut fields) = self.history.get_mut(&slot.device) else {
                 continue;
@@ -370,6 +378,8 @@ impl Books {
     /// than at each caller, and a new caller cannot forget which of the two
     /// meanings a `None` budget has.
     fn enforce(&mut self) -> Vec<Slot> {
+        // Think: the only place `budget` is read as an `Option`, so `None` means unbounded in
+        // exactly one spot.
         match self.budget {
             Some(budget) => self.take_over_budget(budget),
             None => Vec::new(),
@@ -377,6 +387,8 @@ impl Books {
     }
 
     fn take_over_budget(&mut self, budget: u64) -> Vec<Slot> {
+        // Think: pop the oldest slot until `used` fits under `budget`; an empty queue ends the
+        // loop, which is how a budget below the `latest` floor looks from here.
         let mut taken = Vec::new();
         while self.used() > budget {
             let Some(slot) = self.queue.pop_front() else {
@@ -413,6 +425,8 @@ impl Books {
     ///
     /// [`drop_front`]: MemoryStore::drop_front
     fn take_expired(&mut self, before: &Timestamp) -> Vec<Slot> {
+        // Principle: an O(n) scan rather than a prefix pop, because the queue is in write order and
+        // the cutoff in timestamp order, which disagree across devices.
         let mut taken = Vec::new();
         let mut kept = VecDeque::with_capacity(self.queue.len());
 
@@ -444,6 +458,8 @@ impl Books {
     /// is a device leaving the fleet — and a shared helper would put the *why*
     /// at the call site where a reader of the books cannot see it.
     fn take_device(&mut self, device: &str) -> Vec<Slot> {
+        // Think: the same order-preserving split as `take_expired`, over the predicate "belongs
+        // to `device`".
         let mut taken = Vec::new();
         let mut kept = VecDeque::with_capacity(self.queue.len());
 
@@ -470,6 +486,8 @@ impl Ledger {
     /// the budget check run against half of it, and evict history to make room
     /// for a `latest` entry that has already been replaced.
     fn admit(&self, added: u64, displaced: u64, slot: Slot) -> Vec<Slot> {
+        // Principle: one write, one critical section: the `latest` delta and the history slot are
+        // settled under one lock, so the budget never judges half a write.
         let mut books = self.books.lock().expect("ledger poisoned");
         books.restate_latest(added, displaced);
         books.record(slot);
@@ -514,8 +532,10 @@ fn read_bytes(read: &Read) -> u64 {
 ///
 /// Wildcard-free so a variant added to the wire model is a build error here
 /// rather than a value silently estimated at zero — the same drift sentinel
-/// `sismatic_sync::dto` uses at the other end of the same enum.
+/// `sismatic_translate::value` uses at the other end of the same enum.
 fn value_bytes(value: &ReadValue) -> u64 {
+    // Principle: total, wildcard-free match (algebraic data types): a new `ReadValue` variant
+    // fails to compile here rather than being estimated at zero bytes.
     let heap = match value {
         ReadValue::Text(s) | ReadValue::Version(s) | ReadValue::Ack(s) => s.len(),
         ReadValue::Mac(mac) => mac.0.len(),
@@ -564,6 +584,8 @@ fn history_bytes(read: &Read) -> u64 {
 #[async_trait::async_trait]
 impl ReadStore for MemoryStore {
     async fn latest(&self, dev: DeviceId, field: FieldName) -> Result<Option<Read>, ReadError> {
+        // Think: a missing device or field is `Ok(None)`, matching the port's rule that
+        // absence is never an error.
         Ok(self
             .latest
             .get(&dev)
@@ -571,6 +593,7 @@ impl ReadStore for MemoryStore {
     }
 
     async fn latest_all(&self, dev: DeviceId) -> Result<Vec<Read>, ReadError> {
+        // Think: `BTreeMap` iterates in key order, which is the field order the port promises.
         // `BTreeMap`'s iteration order *is* the field ordering the port
         // promises, so there is nothing to sort here.
         Ok(self
@@ -586,6 +609,8 @@ impl ReadStore for MemoryStore {
         field: FieldName,
         span: TimeSpan,
     ) -> Result<Vec<Read>, ReadError> {
+        // Think: filter without sorting: each series is appended in time order and only loses a
+        // prefix, so it is already oldest first.
         Ok(self
             .history
             .get(&dev)
@@ -612,6 +637,8 @@ impl ReadStore for MemoryStore {
 #[async_trait::async_trait]
 impl WriteStore for MemoryStore {
     async fn upsert_latest(&self, r: Read) -> Result<(), WriteError> {
+        // Principle: lock ordering (deadlock avoidance): every shard guard is dropped before
+        // `ledger.admit` takes the ledger lock, so the two locks are never held together.
         // Costed before the read is moved into the maps below, so the ledger
         // statements are computed from the value rather than from a clone kept
         // alive to be measured later.
@@ -650,6 +677,8 @@ impl WriteStore for MemoryStore {
 #[async_trait::async_trait]
 impl Lifecycle for MemoryStore {
     async fn prune(&self, before: Timestamp) -> Result<Swept, WriteError> {
+        // Think: count entries and bytes from the claimed slots before `drop_front` consumes the
+        // series, so `Swept` reports what the ledger settled.
         let expired = self.ledger.expire(&before);
 
         let swept = Swept {
@@ -661,6 +690,8 @@ impl Lifecycle for MemoryStore {
     }
 
     async fn usage(&self) -> Result<Usage, WriteError> {
+        // Think: read all four figures under one lock, so `bytes` and `entries` describe the
+        // same moment.
         let books = self.ledger.books.lock().expect("ledger poisoned");
         Ok(Usage {
             bytes: books.used(),

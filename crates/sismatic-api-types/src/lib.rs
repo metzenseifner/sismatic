@@ -10,8 +10,7 @@
 //! `api-types` sits at the bottom of that chain, a single edge from here to `core` would give
 //! *every* client such a path and silently break the invariant. So this crate re-declares the
 //! serialization value model ([`value`]) instead of re-exporting core's `Value`. The translation
-//! between the two is done exactly where the two subgraphs already meet (`sismatic-sync` /
-//! `sismatic-db`), never here.
+//! between the two lives in `sismatic-translate`, which depends on both, never here.
 //!
 //! The same single source of truth is what keeps server and client from
 //! disagreeing on JSON: both `serde`-derive from these types, so a renamed field

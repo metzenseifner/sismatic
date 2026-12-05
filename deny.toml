@@ -42,7 +42,10 @@ targets = [
 # If true, metadata will be collected with `--all-features`. Note that this can't
 # be toggled off if true, if you want to conditionally enable `--all-features` it
 # is recommended to pass `--all-features` on the cmd line instead
-all-features = false
+# True so the bans below also see what an optional feature pulls in: pyo3
+# arrives only under sismatic-python-sdk's `python` feature, which builds the
+# wheel, and a graph without it would let a ban on pyo3 pass vacuously.
+all-features = true
 # If true, metadata will be collected with `--no-default-features`. The same
 # caveat with `all-features` applies
 no-default-features = false
@@ -193,11 +196,38 @@ allow = [
 allow-workspace = false
 # List of crates to deny
 deny = [
-  #"ansi_term@0.11.0",
-  #{ crate = "ansi_term@0.11.0", reason = "you can specify a reason it is banned" },
-  # Wrapper crates can optionally be specified to allow the crate when it
-  # is a direct dependency of the otherwise banned crate
-  #{ crate = "ansi_term@0.11.0", wrappers = ["this-crate-directly-depends-on-ansi_term"] },
+  # Third-party confinement, the counterpart of the `dependency-graph` check in
+  # flake.nix for crates outside the workspace. Each `wrappers` list is every
+  # crate allowed to depend on the banned one directly; adding a direct
+  # dependent means adding it here, deliberately.
+  { crate = "pyo3", wrappers = [
+    "sismatic-python-sdk",
+    "pyo3-log",
+    "pythonize",
+  ], reason = "the Python binding is sismatic-python-sdk's alone; no other crate links CPython" },
+  { crate = "russh", wrappers = [
+    "sismatic-core",
+  ], reason = "the SSH transport lives in sismatic-core behind its `ssh` feature; everything else dials through a Device" },
+  { crate = "actix-web", wrappers = [
+    "sismatic-http-api",
+  ], reason = "the HTTP framework is the request side's alone; the root starts the server through sismatic-http-api" },
+  { crate = "scalar_api_reference", wrappers = [
+    "sismatic-http-api",
+  ], reason = "a build-dependency of sismatic-http-api, which embeds the API reference bundle at build time" },
+  { crate = "uuid", wrappers = [
+    "sismatic-core",
+    "sismatic-server",
+  ], reason = "ids are minted by the composition root and derived by core; sismatic-http-api handlers receive them and mint none" },
+  { crate = "chrono", wrappers = [
+    "sismatic-sync",
+    "sismatic-intent-relay",
+    "sismatic-store-memory",
+    "sismatic-server",
+    # russh's own utility crate. Its Cargo.toml (0.52.0) declares chrono only
+    # under cfg(target_arch = "wasm32"); cargo-deny checks every target, so the
+    # edge is listed. It reaches the graph through sismatic-core's `ssh` feature.
+    "russh-util",
+  ], reason = "the clock is read by the device side, the store adapter and the root; sismatic-http-api handlers receive a timestamp and read no clock" },
 ]
 
 # List of features to allow/deny
@@ -236,6 +266,16 @@ skip-tree = [
   #"ansi_term@0.11.0", # will be skipped along with _all_ of its direct and transitive dependencies
   #{ crate = "ansi_term@0.11.0", depth = 20 },
 ]
+
+# actix-web is taken with `default-features = false` (see [workspace.dependencies]
+# in Cargo.toml), and nothing in the graph turns a feature back on. An empty
+# exact allow-list keeps it that way: any feature, from any crate, fails here.
+# Last in [bans] because every key after a [[bans.features]] header belongs to
+# that table.
+[[bans.features]]
+crate = "actix-web"
+allow = []
+exact = true
 
 # This section is considered when running `cargo deny check sources`.
 # More documentation about the 'sources' section can be found here:

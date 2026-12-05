@@ -1,0 +1,5 @@
+{
+  "evidence": { "R1": "error: the edge a -> b\n  a is kind `x`" },
+  "values": { "count": "31", "list": "a, b" },
+  "tables": { "t": { "header": ["Crate", "`I`"], "rows": [["`a`", "0.50"], ["`b`", "1.00"]] } }
+}

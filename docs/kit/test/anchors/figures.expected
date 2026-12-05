@@ -1,0 +1,3 @@
+% \srcline in a comment stays.
+\node {4, 6--8, gamma, \srcvalue{later}};
+\node {gam, ??};

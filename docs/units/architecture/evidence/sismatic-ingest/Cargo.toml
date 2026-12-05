@@ -1,0 +1,14 @@
+# The crate of the worked example in the architecture guide (runs W1 to W5d).
+# The docs build copies it to crates/sismatic-ingest in a copy of the
+# repository; it is not a workspace member here.
+[package]
+name = "sismatic-ingest"
+description = "Hands finished recordings to Opencast ingest."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sismatic-api-types = { workspace = true }
+sismatic-core = { workspace = true }
+sismatic-store = { workspace = true }

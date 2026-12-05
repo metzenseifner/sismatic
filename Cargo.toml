@@ -11,6 +11,7 @@ members = [
   "crates/sismatic-store",
   "crates/sismatic-store-memory",
   "crates/sismatic-sync",
+  "crates/sismatic-translate",
   "crates/sismatic-intent-relay",
 ]
 
@@ -55,6 +56,7 @@ sismatic-intent-relay = { path = "crates/sismatic-intent-relay", version = "0" }
 sismatic-store = { path = "crates/sismatic-store", version = "0" }
 sismatic-store-memory = { path = "crates/sismatic-store-memory", version = "0" }
 sismatic-sync = { path = "crates/sismatic-sync", version = "0" }
+sismatic-translate = { path = "crates/sismatic-translate", version = "0" }
 
 # Shared third-party
 # The read side's HTTP framework. `default-features = false` drops the response
@@ -194,3 +196,166 @@ uuid = { version = "1", features = ["v4", "v5"] }
 # decision — whether a bare `M` is 1024- or 1000-based — is one this project has
 # to make explicitly rather than inherit. See `sismatic_server::units`.
 humantime = "2.3"
+
+#--------------------------------------------------------------------------#
+#                        The workspace's architecture                       #
+#--------------------------------------------------------------------------#
+# Read by the `dependency-graph` check in flake.nix, which fails the build when
+# the manifests or a crate's clippy.toml disagree with what is declared here.
+# Cargo ignores `[workspace.metadata]`, so nothing below changes a build.
+#
+# The shape. The store (`sismatic-store`) is the hub: it holds what each device
+# last reported (observations) and what callers asked devices to do (intents,
+# queued per device in the outbox). The request side (`sismatic-http-api`)
+# reads observations and appends intents. The device side (`sismatic-sync`,
+# `sismatic-intent-relay`) talks to devices through `sismatic-core`. The two
+# sides meet only at the store's ports, so no request can reach a device
+# except by becoming a queued intent, and the device load is set by the poll
+# schedule and the drain rate alone.
+
+# Every member has exactly one kind. An internal dependency of a crate is
+# allowed when the target's kind is in `may-depend-on` of the crate's kind. A
+# dev-dependency may also target a kind in `dev-may-depend-on`. A kind does
+# not depend on itself unless it lists itself.
+
+# The wire contract: serde DTOs, no logic, no I/O.
+[workspace.metadata.architecture.kinds.contract]
+crates = ["sismatic-api-types"]
+may-depend-on = []
+
+# The device model and its catalog macro.
+[workspace.metadata.architecture.kinds.domain]
+crates = ["sismatic-core", "sismatic-catalog-macros"]
+may-depend-on = ["domain"]
+
+# Pure mappings between the device model and the wire contract.
+[workspace.metadata.architecture.kinds.mapping]
+crates = ["sismatic-translate"]
+may-depend-on = ["domain", "contract"]
+
+# The store's ports (traits) and the pure policy every adapter applies.
+[workspace.metadata.architecture.kinds.ports]
+crates = ["sismatic-store"]
+may-depend-on = ["contract"]
+
+# Implementations of the ports. Only the root wires one in; tests may use one.
+[workspace.metadata.architecture.kinds.store-adapter]
+crates = ["sismatic-store-memory"]
+may-depend-on = ["ports", "contract"]
+
+# The request side: answers from the store, appends intents to it.
+[workspace.metadata.architecture.kinds.inbound]
+crates = ["sismatic-http-api"]
+may-depend-on = ["ports", "contract"]
+dev-may-depend-on = ["store-adapter"]
+
+# The device side: the projection writer and the intent relay. Peers, so a
+# worker does not depend on a worker.
+[workspace.metadata.architecture.kinds.worker]
+crates = ["sismatic-sync", "sismatic-intent-relay"]
+may-depend-on = ["domain", "contract", "ports", "mapping"]
+dev-may-depend-on = ["store-adapter"]
+
+# A library facade over the device model for lab use, bypassing the store on
+# purpose.
+[workspace.metadata.architecture.kinds.facade]
+crates = ["sismatic-python-sdk"]
+may-depend-on = ["domain"]
+
+# A front-end that goes through the HTTP API.
+[workspace.metadata.architecture.kinds.client]
+crates = ["sismatic-cli"]
+may-depend-on = ["contract"]
+
+# The composition root: the one crate that knows which adapter backs which port.
+[workspace.metadata.architecture.kinds.root]
+crates = ["sismatic-server"]
+may-depend-on = [
+  "contract",
+  "domain",
+  "mapping",
+  "ports",
+  "store-adapter",
+  "inbound",
+  "worker",
+]
+
+# Edges the kinds do not allow, each with its reason. An exception adds one
+# edge to what the kinds allow; it does not lift a reachability rule below. An
+# exception that no manifest uses any more fails the check, so none outlives
+# its edge.
+[[workspace.metadata.architecture.exceptions]]
+from = "sismatic-cli"
+to = "sismatic-core"
+kind = "normal"
+reason = "transitional: the CLI dials devices directly until a CLI that goes through sismatic-http-api replaces it"
+
+# Kinds that must have no path, over normal and build dependencies, to the
+# kinds in `to`. Asserted on the transitive closure, so a path through any
+# intermediate crate fails as a direct edge would.
+[[workspace.metadata.architecture.unreachable]]
+from = ["contract", "ports", "store-adapter", "inbound"]
+to = ["domain", "mapping", "worker"]
+reason = "the request side reaches a device only by appending an intent to the store"
+
+# The store's ports, each named by its trait and its `Arc<dyn _>` alias. A
+# crate listed in `port-users` may name only its own ports: the check derives
+# the `disallowed-types` of that crate's clippy.toml from this list, and clippy
+# then rejects any other port in `use`, `dyn`, a generic bound or the alias.
+[workspace.metadata.architecture.ports]
+ReadStore = ["sismatic_store::ReadStore", "sismatic_store::DynReadStore"]
+WriteStore = ["sismatic_store::WriteStore", "sismatic_store::DynWriteStore"]
+Lifecycle = [
+  "sismatic_store::lifecycle::Lifecycle",
+  "sismatic_store::lifecycle::DynLifecycle",
+]
+DeviceCatalog = [
+  "sismatic_store::catalog::DeviceCatalog",
+  "sismatic_store::catalog::DynDeviceCatalog",
+]
+DeviceStatus = [
+  "sismatic_store::status::DeviceStatus",
+  "sismatic_store::status::DynDeviceStatus",
+]
+GroupState = [
+  "sismatic_store::group::GroupState",
+  "sismatic_store::group::DynGroupState",
+]
+WriteSubmit = [
+  "sismatic_store::outbox::WriteSubmit",
+  "sismatic_store::outbox::DynWriteSubmit",
+]
+WriteLog = [
+  "sismatic_store::outbox::WriteLog",
+  "sismatic_store::outbox::DynWriteLog",
+]
+WriteDrain = [
+  "sismatic_store::outbox::WriteDrain",
+  "sismatic_store::outbox::DynWriteDrain",
+]
+Reconcile = [
+  "sismatic_store::outbox::Reconcile",
+  "sismatic_store::outbox::DynReconcile",
+]
+
+# Which ports each crate that depends on the store may name. Every crate with
+# a normal dependency on a `ports` crate is listed here, except the adapters
+# (which implement every port) and the root (which wires them).
+[workspace.metadata.architecture.port-users]
+sismatic-http-api = [
+  "ReadStore",
+  "DeviceCatalog",
+  "DeviceStatus",
+  "GroupState",
+  "WriteSubmit",
+  "WriteLog",
+]
+sismatic-sync = ["WriteStore", "Reconcile"]
+sismatic-intent-relay = ["WriteDrain", "Reconcile"]
+
+# Ports whose only implementation answers from process memory shared with the
+# device side, not from the store. Running the request side in a second
+# process would need a remote implementation of each of these.
+[workspace.metadata.architecture.in-process-ports]
+"sismatic_store::status::DeviceStatus" = "sismatic-server's RegistryStatus reads connectivity and auto-disabled fields off sismatic-core's live Registry"
+"sismatic_http_api::config::LiveConfig" = "sismatic-server's LiveSettings reads and writes the running process's settings"

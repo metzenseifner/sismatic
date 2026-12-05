@@ -108,6 +108,8 @@ impl EnvSchema {
     /// Reflect [`RawServerConfig`].
     #[must_use]
     pub fn of_server_config() -> Self {
+        // Principle: derive, do not restate: the key list is walked out of `RawServerConfig`'s own
+        // schema, so a new config key appears here with no second list to edit.
         let mut defs = Vec::new();
         RawServerConfig::schemas(&mut defs);
         let defs: BTreeMap<String, RefOr<Schema>> = defs.into_iter().collect();
@@ -138,6 +140,8 @@ impl EnvSchema {
 /// is load-bearing rather than decorative — see the module docs.
 #[must_use]
 pub fn list_keys() -> Vec<String> {
+    // Think: the keys whose leaf is an array, which `env_source` registers for
+    // `list_separator` splitting.
     EnvSchema::of_server_config()
         .keys
         .into_iter()
@@ -156,6 +160,7 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// Visit one schema node at `path`, appending to `out`.
     fn node(&mut self, node: &RefOr<Schema>, path: &mut Vec<String>, out: &mut Vec<EnvKey>) {
+        // Think: dispatch on the two shapes a node takes: a reference or an inline schema.
         match node {
             RefOr::Ref(reference) => self.reference(reference, path, out),
             RefOr::T(schema) => self.schema(schema, path, out),
@@ -169,6 +174,8 @@ impl Walk<'_> {
     /// something outside that set would otherwise take down a binary that was
     /// only asked to print its own help.
     fn reference(&mut self, reference: &Ref, path: &mut Vec<String>, out: &mut Vec<EnvKey>) {
+        // Think: `active` holds the components on the current path, so a self-referential section
+        // is skipped instead of recursing until the stack runs out.
         let Some(name) = reference.ref_location.rsplit('/').next() else {
             return;
         };
@@ -194,6 +201,8 @@ impl Walk<'_> {
     /// and they are flattened rather than treated as a choice the operator
     /// makes.
     fn schema(&mut self, schema: &Schema, path: &mut Vec<String>, out: &mut Vec<EnvKey>) {
+        // Think: an object with properties recurses per key; any other object, or an array, is a
+        // leaf; the `_` arm exists because `Schema` is `#[non_exhaustive]`.
         match schema {
             Schema::Object(object) if !object.properties.is_empty() => {
                 for (key, child) in &object.properties {
@@ -237,6 +246,8 @@ impl Walk<'_> {
         path: &mut Vec<String>,
         out: &mut Vec<EnvKey>,
     ) {
+        // Think: walk every arm into a scratch list, then `merge`, so a key reachable through two
+        // arms becomes one key with both arms' types.
         let mut arms = Vec::new();
         for item in items {
             self.node(item, path, &mut arms);
@@ -252,6 +263,8 @@ impl Walk<'_> {
 /// are unioned rather than duplicated. An arm with no types at all is the null
 /// half of an `Option` and adds nothing.
 fn merge(arms: Vec<EnvKey>, out: &mut Vec<EnvKey>) {
+    // Think: union the types of arms with the same path, keep the first description, and drop
+    // an arm that has no type and is not a list.
     for arm in arms {
         if let Some(existing) = out.iter_mut().find(|k| k.path == arm.path) {
             for ty in arm.types {
@@ -274,6 +287,8 @@ fn leaf(
     list: bool,
     description: Option<String>,
 ) -> EnvKey {
+    // Think: the variable is the prefix, then the path upper-cased with `.` replaced by the
+    // separator, the same mapping `env_source` reads.
     let path = path.join(".");
     let var = format!(
         "{ENV_PREFIX}{ENV_SEPARATOR}{}",
@@ -294,7 +309,9 @@ fn leaf(
 /// carrying it would put `"null"` beside the type of every single variable and
 /// tell a reader nothing.
 fn types_of(schema_type: &SchemaType) -> Vec<&'static str> {
+    // Think: `Null` and `AnyValue` name no type a variable can carry, so they map to nothing.
     fn name(ty: &Type) -> Option<&'static str> {
+        // Think: total, wildcard-free match: a new `Type` variant fails to compile here.
         match ty {
             Type::Object => Some("object"),
             Type::String => Some("string"),

@@ -89,6 +89,8 @@ pub trait DeviceCatalog: Send + Sync {
     /// fanning a write out does not have to ask which kind of id it holds —
     /// which is the shape the group write path needs.
     async fn members(&self, id: &str) -> Option<Vec<DeviceId>> {
+        // Think: a device answers with itself as a one-element list, so a fan-out caller has one
+        // code path for both kinds of id.
         if self.device(id).await.is_some() {
             return Some(vec![id.to_owned()]);
         }
