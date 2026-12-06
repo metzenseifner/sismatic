@@ -144,12 +144,17 @@ $ sismatic-server -c configuration.yaml
 or in an OCI container
 
 ```
-docker|podman run --rm -p 8080:8080 \
+DOCKER="${CONTAINER_RUNTIME:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}"
+IMAGE=docker.io/metzenseifner/sismatic:latest
+# IMAGE=quay.io/metzenseifner/sismatic:latest
+# IMAGE=ghcr.io/metzenseifner/sismatic:latest
+
+"$DOCKER" run --rm -p 8080:8080 \
   -e SISMATIC_SERVER__INVENTORY__CONFIG_PATH=/etc/sismatic/inventory.yaml \
   -e SISMATIC_SERVER__CONFIG=/etc/sismatic/configuration.yaml \
-  -v "$(pwd)/server_configuration.yaml:/etc/sismatic/configuration.yaml:ro" \
-  -v "$(pwd)/inventory.yaml:/etc/sismatic/inventory.yaml:ro" \
-  docker.io/metzenseifner/sismatic:latest
+  -v "$(pwd)/server_configuration.yaml:/etc/sismatic/configuration.yaml:ro,Z" \
+  -v "$(pwd)/inventory.yaml:/etc/sismatic/inventory.yaml:ro,Z" \
+  "$IMAGE"
 ```
 
 or
