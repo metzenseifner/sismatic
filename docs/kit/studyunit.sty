@@ -1,0 +1,360 @@
+% studyunit.sty: the style of every study unit under docs/units/ (LuaLaTeX, KOMA
+% scrartcl, Latin Modern, ink-economical A4): boxed callouts, leaders, value
+% braces, data-flow styles and the role registry. The pandoc template
+% studyunit.latex loads it. A figure compiled on its own defines \FIGMODE first,
+% which skips the page layout and keeps the drawing styles.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{studyunit}
+
+\ifdefined\FIGMODE\else
+\RequirePackage[left=22mm,right=22mm,top=24mm,bottom=26mm,headsep=7mm,footskip=11mm]{geometry}
+\fi
+\RequirePackage{fontspec}
+\RequirePackage{unicode-math}
+% Greek and set symbols (κ, ⊆) in prose and in quoted source come from Latin
+% Modern Math, so every glyph stays a Latin Modern glyph.
+\directlua{luaotfload.add_fallback("sufallback", {"Latin Modern Math:mode=node;"})}
+\setmainfont{Latin Modern Roman}[SmallCapsFont=lmromancaps10-regular.otf,RawFeature={fallback=sufallback}]
+\setsansfont{Latin Modern Sans}[RawFeature={fallback=sufallback}]
+% Classic LM typewriter; bold from LM Mono Light, the only LM mono cut with a true bold.
+\setmonofont{Latin Modern Mono}[BoldFont=lmmonolt10-bold.otf,BoldItalicFont=lmmonolt10-boldoblique.otf,ItalicFont=lmmono10-italic.otf,RawFeature={fallback=sufallback}]
+\setmathfont{Latin Modern Math}
+
+\RequirePackage[english]{babel}
+\RequirePackage{microtype}
+\RequirePackage{xcolor}
+\RequirePackage{booktabs,array,multirow,tabularx}
+\RequirePackage{listings}
+\RequirePackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,decorations.pathreplacing,decorations.markings,fit,tikzmark,shapes.geometric}
+\RequirePackage{pdflscape}
+\RequirePackage{caption}
+\RequirePackage{enumitem}
+\RequirePackage{amsthm}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage[hidelinks]{hyperref}
+\RequirePackage{placeins}
+\ifdefined\FIGMODE\else
+\RequirePackage{scrlayer-scrpage}
+\fi
+
+% ---------------------------------------------------------------- ink policy
+\definecolor{ink}{gray}{0}
+\definecolor{rule}{gray}{0.35}
+\AtBeginDocument{\color{ink}}
+
+\ifdefined\FIGMODE\else
+\setkomafont{disposition}{\sffamily\bfseries}
+\setkomafont{section}{\sffamily\bfseries\Large}
+\setkomafont{subsection}{\sffamily\bfseries\large}
+\setkomafont{pageheadfoot}{\sffamily\footnotesize}
+\setkomafont{captionlabel}{\sffamily\bfseries}
+\pagestyle{scrheadings}
+\clearpairofpagestyles
+\newcommand\SUhead[3]{\ihead{#1}\ohead{\texttt{#2}}\ifoot*{#3}}
+\ofoot*{\pagemark}
+\KOMAoptions{headsepline=0.4pt,footsepline=0.4pt,numbers=noenddot}
+\fi
+\captionsetup{font=small,labelfont={sf,bf},labelsep=quad,justification=raggedright,singlelinecheck=false}
+
+\setlist{itemsep=2pt,topsep=3pt}
+\newtheoremstyle{tb}{6pt}{6pt}{}{}{\sffamily\bfseries}{.}{0.5em}{}
+\theoremstyle{tb}
+\newtheorem{proposition}{Proposition}
+\newtheorem{definition}{Definition}
+
+% ================================================================ palette
+% Seven pastel/dark pairs, one gray pair, one slate. Six pairs carry roles
+% (roles.tex); tOlive carries no role and is the hue of the How to think box and
+% of the `Principle:`/`Think:` lines in stanzas.
+\definecolor{tBlue}{HTML}{D3E5F6}\definecolor{tBlueD}{HTML}{2D639A}
+\definecolor{tOrange}{HTML}{FBDCC6}\definecolor{tOrangeD}{HTML}{A8541C}
+\definecolor{tPurple}{HTML}{E4DAF6}\definecolor{tPurpleD}{HTML}{6A4C9C}
+\definecolor{tGreen}{HTML}{D5EFDF}\definecolor{tGreenD}{HTML}{2F7A4C}
+\definecolor{tYellow}{HTML}{FFF0A8}\definecolor{tYellowD}{HTML}{8A6D00}
+\definecolor{tPink}{HTML}{F7D3E1}\definecolor{tPinkD}{HTML}{A23B66}
+\definecolor{tOlive}{HTML}{E0EEC4}\definecolor{tOliveD}{HTML}{5A7A1E}
+\definecolor{tOpt}{HTML}{E6E6E6}\definecolor{tOptD}{HTML}{555555}
+\definecolor{tRep}{HTML}{5F6F80}
+\colorlet{thinkhue}{tOliveD}
+
+% ---------------------------------------------------------------- code style
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\bfseries, commentstyle=\itshape, stringstyle=,
+  columns=fixed, basewidth=0.525em,
+  keepspaces=true, showstringspaces=false, upquote=true,
+  numberstyle=\tiny\sffamily, numbersep=6pt,
+  aboveskip=4pt, belowskip=4pt,
+  breaklines=true, postbreak=\hbox{$\hookrightarrow$\ },
+}
+\lstdefinestyle{framed}{frame=lines,framerule=0.4pt,rulecolor=\color{ink},
+  framesep=3pt,xleftmargin=1.6em,framexleftmargin=1.6em}
+\lstdefinestyle{small}{basicstyle=\ttfamily\scriptsize}
+\renewcommand\lstlistingname{Stanza}
+\renewcommand\lstlistlistingname{Stanzas}
+
+% Tag lines (`Principle:` and `Think:`) print upright in the How to think hue.
+% Declared after the plain comment delimiter: listings lets the later
+% declaration win (measured: declared first, the tag printed as a plain comment).
+\lstdefinelanguage{Nix}{
+  morekeywords={let,in,if,then,else,inherit,assert,with,rec,or},
+  morecomment=[l]{\#},
+  morecomment=[l][\color{thinkhue}\upshape]{\#\ Principle:},
+  morecomment=[l][\color{thinkhue}\upshape]{\#\ Think:},
+  morestring=[b]",
+  sensitive=true}
+\lstdefinelanguage{TOML}{
+  morecomment=[l]{\#},
+  morestring=[b]",
+  sensitive=true}
+\lstdefinelanguage{Rust}{
+  morekeywords={as,async,await,break,const,continue,crate,dyn,else,enum,extern,false,fn,for,if,impl,in,let,loop,match,mod,move,mut,pub,ref,return,self,Self,static,struct,super,trait,true,type,unsafe,use,where,while},
+  morecomment=[l]{//},
+  morecomment=[l][\color{thinkhue}\upshape]{//\ Principle:},
+  morecomment=[l][\color{thinkhue}\upshape]{//\ Think:},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+  sensitive=true}
+% Tool output. Latin Modern has no box-drawing glyphs, so cargo-deny's frames
+% print as ASCII; captions say so.
+\lstdefinelanguage{Out}{sensitive=true,
+  literate={┌}{{+}}1 {─}{{-}}1 {│}{{|}}1 {━}{{=}}1 {├}{{|}}1 {└}{{`}}1}
+\lstset{literate={—}{{\textemdash}}1 {→}{{$\to$}}1 {⊆}{{$\subseteq$}}1 {×}{{$\times$}}1 {κ}{{$\kappa$}}1 {’}{{\textquoteright}}1}
+
+% ---------------------------------------------------------------- source excerpts
+% listings skips the lines before `firstline`/`linerange` through TeX, and under
+% LuaTeX every multibyte UTF-8 character in a skipped line leaks into the output
+% (measured: seven em dashes before line 192 of outbox.rs printed as line "1").
+% So excerpts are cut by Lua into cut/<file>-<a>-<b>.txt and listed whole, with
+% the file's own first line number.
+\directlua{
+  function su_cut(src, a, b)
+    lfs.mkdir("cut")
+    local name = "cut/" .. src:gsub("[/.]", "_") .. "-" .. a .. "-" .. b .. ".txt"
+    local out = io.open(name, "w")
+    local n = 0
+    for line in io.lines(src) do
+      n = n + 1
+      if n >= a and n <= b then out:write(line, "\string\n") end
+      if n > b then break end
+    end
+    out:close()
+    tex.sprint(name)
+  end
+}
+% \srcblock[listings options]{file}{first}{last}: one contiguous block, numbered
+% with the file's own line numbers; no caption (see \srcstanza).
+\newcommand\srcblock[4][]{\edef\SU@cut{\directlua{su_cut("\luaescapestring{#2}", #3, #4)}}%
+  \lstinputlisting[firstnumber=#3,nolol,aboveskip=0pt,belowskip=0pt,numbers=left,#1]{\SU@cut}}
+% \srcfold{from}{to}{what}: the gap between two blocks
+\newcommand\srcfold[3]{\par\noindent\hspace*{0pt}{\footnotesize\settowidth\cw{\ttfamily M}%
+  \llap{\tiny\sffamily #1--#2\hspace{6pt}}{\rmfamily\itshape\color{tOptD}$\vdots$\enskip #3}}\par}
+% srcstanza: a numbered Stanza made of several \srcblock's and \srcfold's,
+% captioned above like a listing.
+\newenvironment{srcstanza}[2]{\par\medskip\noindent
+  \captionof{lstlisting}{#1}\label{#2}\par\nopagebreak\vspace{2pt}\nopagebreak}{\par\medskip}
+
+% ---------------------------------------------------------------- badges and marks
+% N = solid heavy box, F = dashed box, A = double box: readable in grayscale.
+% Robust, so a badge or a role token survives a heading or a caption (moving arguments).
+\newcommand\badge[2]{\tikz[baseline=(B.base)]\node[#1,inner sep=1.3pt,
+  minimum width=1.25em,minimum height=1.15em,font=\sffamily\bfseries\scriptsize](B){#2};}
+\DeclareRobustCommand\bN{\badge{draw,line width=1pt}{N}}
+\DeclareRobustCommand\bF{\badge{draw,dashed,line width=.6pt,dash pattern=on 1.6pt off 1.1pt}{F}}
+\DeclareRobustCommand\bA{\badge{draw,double,double distance=.8pt,line width=.4pt}{A}}
+\newcommand\cn[1]{\tikz[baseline=(C.base)]\node[circle,draw,line width=.55pt,
+  inner sep=0pt,minimum size=1.25em,font=\sffamily\bfseries\scriptsize](C){#1};}
+\newcommand\ok{\textsf{\bfseries pass}}
+\newcommand\no{\textsf{\bfseries fail}}
+\newcommand\code[1]{\texttt{#1}}
+\newcommand\src[1]{\texttt{\small #1}}
+% \cites{file line}: gray superscript citation used in figures, tables and captions
+\newcommand\cites[1]{\textsuperscript{\color{tOptD}#1}}
+
+% ================================================================ boxed callouts
+% subox: white fill, frame in a hue, title in a framed tab on the top-left border.
+\tcbset{subox/.style 2 args={enhanced,breakable,colback=white,colframe=#1,
+  boxrule=.8pt,arc=3pt,left=6pt,right=6pt,top=7pt,bottom=4pt,
+  before skip=8pt,after skip=8pt,
+  attach boxed title to top left={xshift=8pt,yshift*=-\tcboxedtitleheight/2},
+  boxed title style={colback=white,colframe=#1,boxrule=.8pt,arc=2pt,
+    left=3pt,right=3pt,top=1pt,bottom=1pt},
+  coltitle=#1,fonttitle=\sffamily\bfseries\small,title={#2}}}
+\newtcolorbox{tldr}[1][TLDR \textsc{(too long; did not read)}]{enhanced,breakable,
+  colback=white,colframe=black!45,boxrule=.5pt,arc=3pt,left=6pt,right=6pt,top=8pt,bottom=4pt,
+  before skip=8pt,after skip=8pt,
+  attach boxed title to top left={xshift=8pt,yshift*=-\tcboxedtitleheight/2},
+  boxed title style={colback=white,colframe=white,boxrule=0pt,left=2pt,right=2pt,top=0pt,bottom=0pt},
+  coltitle=black,fonttitle=\rmfamily\large,title={#1}}
+\newtcolorbox{keyidea}[1][Key idea]{subox={black}{#1}}
+\newtcolorbox{think}[1][How to think]{subox={thinkhue}{#1}}
+\newtcolorbox{answers}[1][Answers]{subox={black}{#1}}
+\newtcolorbox{pitfall}[1][Pitfall]{subox={black}{#1},frame hidden,
+  borderline={.8pt}{0pt}{black,dashed},
+  boxed title style={colback=white,colframe=black,boxrule=.8pt,arc=2pt,
+    left=3pt,right=3pt,top=1pt,bottom=1pt,frame hidden,borderline={.8pt}{0pt}{black,dashed}}}
+
+% ================================================================ tinted stanzas
+% multiply keeps black text black under the tint (PDF); the SVG export uses plain
+% transparency, because Cairo turns multiply blends into huge, unrenderable SVGs.
+% Tints multiply with the text below them, so a tinted token stays as dark as
+% untinted text; pdftocairo keeps the blend mode in the site's SVGs.
+\tikzset{tintblend/.style={blend mode=multiply}}
+\newlength\cw   % width of one mono character: \settowidth\cw{\ttfamily M}
+\newcommand\M[2]{\tikzmarknode[inner sep=0pt,outer sep=0pt]{#1}{#2}}  % never nest \M
+\newcommand\ind[1]{\hspace*{#1\cw}}
+\newcommand\lnum[1]{\llap{\tiny\sffamily #1\hspace{7pt}}}
+\newcommand\codeline[2]{\hbox{\lnum{#1}\strut#2}}
+\newcommand\tint[2]{\fill[#2,tintblend,rounded corners=1.6pt]
+  ([xshift=-1.3pt,yshift=-0.33em]#1.base west) rectangle
+  ([xshift=1.3pt,yshift=0.80em]#1.base east);}
+\newcommand\tintf[3]{\tint{#1}{#2}\draw[#2D,line width=.5pt,#3,rounded corners=1.6pt]
+  ([xshift=-1.3pt,yshift=-0.33em]#1.base west) rectangle
+  ([xshift=1.3pt,yshift=0.80em]#1.base east);}
+\newcommand\anch[1]{\draw[line width=.65pt,dash pattern=on .6pt off 1.2pt,line cap=round]
+  ([yshift=-0.42em]#1.base west) -- ([yshift=-0.42em]#1.base east);}
+\newcommand\capb[3]{\draw[draw=#3,line width=.6pt,decorate,
+  decoration={brace,amplitude=2.6pt,raise=0.98em}]
+  ([xshift=-0.8pt]#1.base west) -- ([xshift=0.8pt]#1.base east)
+  node[midway,above,yshift=1.28em,inner sep=0.5pt,
+       font=\fontsize{7}{8}\selectfont\ttfamily\bfseries,text=#3]{#2};}
+\newcommand\swatch[1]{\tikz[baseline=-0.25ex]\filldraw[fill=#1,draw=#1D,line width=.4pt,
+  rounded corners=1pt](0,-0.35em) rectangle (1.6em,0.75em);}
+\newcommand\sw[1]{\tikz[baseline=-0.25ex]\filldraw[fill=#1,draw=#1D,line width=.4pt,
+  rounded corners=.8pt](0,-0.3em) rectangle (1.1em,0.7em);}
+\newcommand\sq{\textquotesingle}
+
+% \T{tint}{text}: mark a token and queue its tint; \flushtints in the overlay draws them
+\newcounter{tk}
+\newcommand\tlist{}
+\newcommand\T[2]{\stepcounter{tk}%
+  \edef\tkname{tk-\arabic{tk}}%
+  \expandafter\M\expandafter{\tkname}{#2}%
+  \xdef\tlist{\unexpanded\expandafter{\tlist}\noexpand\tint{\tkname}{#1}}}
+\newcommand\flushtints{\tlist\gdef\tlist{}}
+
+% notes in a column at x of coordinate (NX), first line on the baseline of node #2
+\tikzset{note/.style={anchor=north west,font=\fontsize{7}{8.4}\selectfont\rmfamily\itshape,
+                      inner sep=1pt,align=left,text width=#1},note/.default=56mm}
+\newcommand\noteat[3][56mm]{\node[note=#1] at ($(NX |- #2.base)+(0,0.78em)$) {#3};}
+
+% \fold{from}{to}{indent}{what}: source lines left out of a view (never rewrite them)
+\newcommand\fold[4]{\hbox{\llap{\tiny\sffamily #1--#2\hspace{7pt}}\strut\ind{#3}%
+  {\rmfamily\itshape\color{tOptD}$\vdots$\enskip #4}}}
+
+% \MK{n}: circled marker in a right gutter at x of (GX); \flushmarks in the overlay
+\newcounter{mk}
+\newcommand\mklist{}
+\newcommand\MK[1]{\stepcounter{mk}%
+  \edef\mkname{mk-\arabic{mk}}%
+  \expandafter\tikzmark\expandafter{\mkname}%
+  \xdef\mklist{\unexpanded\expandafter{\mklist}\noexpand\cnat{\mkname}{#1}}}
+\newcommand\cnat[2]{\coordinate (cn-#1) at (pic cs:#1);\node[circle,draw,line width=.55pt,
+  inner sep=.6pt,minimum size=11pt,font=\fontsize{7}{7}\selectfont\sffamily\bfseries]
+  at ($(GX |- cn-#1)+(0,0.3em)$) {#2};}
+\newcommand\flushmarks{\mklist\gdef\mklist{}}
+
+% repetition frames between two \tikzmark's on one line; \repinner = one level deeper
+\newcommand\repframe[3][]{\draw[tRep,line width=.6pt,dash pattern=on 2.4pt off 1.6pt,
+  rounded corners=2pt,#1] ($(pic cs:#2)+(-1.6pt,0.84em)$) rectangle ($(pic cs:#3)+(1.6pt,-0.38em)$);}
+\newcommand\repinner[2]{\repframe[line width=.45pt,dash pattern=on .8pt off 1pt,rounded corners=1.5pt]{#1}{#2}}
+
+% key under a stanza: \begin{mkkey}\key{1} ... \end{mkkey}
+\newenvironment{mkkey}{\par\vspace{6pt}\rmfamily\fontsize{7.6}{9}\selectfont
+  \begin{list}{}{\leftmargin=16pt\labelwidth=12pt\labelsep=4pt\itemsep=0.6pt\parsep=0pt\topsep=0pt}}
+  {\end{list}}
+\newcommand\key[1]{\item[\cn{#1}]}
+
+% ---------------------------------------------------------------- leaders, value braces
+% \leader{node}{drop}{label}{cite}: elbow from 3pt right of the node's left edge,
+% down by drop, right by 6pt; label in roman with a gray superscript citation.
+\newcommand\leader[4]{\draw[tOptD,line width=.4pt]
+  ([xshift=3pt,yshift=-0.38em]#1.base west) -- ++(0,-#2) -- ++(6pt,0)
+  node[right,inner sep=1pt,font=\rmfamily\footnotesize,text=black]{#3\textsuperscript{\color{tOptD}#4}};}
+% \sideleader{node}{label}{cite}: straight line from the node's right edge to x of (NX)
+\newcommand\sideleader[3]{\draw[tOptD,line width=.4pt]
+  ([xshift=1.5pt,yshift=0.25em]#1.base east) -- ($(NX |- #1.base)+(0,0.25em)$)
+  node[right,inner sep=1pt,font=\rmfamily\footnotesize,text=black]{#2\textsuperscript{\color{tOptD}#3}};}
+% \gframe{node}: a gray frame around fixed text of a drawn stanza
+\newcommand\gframe[1]{\draw[tOptD,line width=.4pt,rounded corners=1.4pt]
+  ([xshift=-1.2pt,yshift=-0.33em]#1.base west) rectangle ([xshift=1.2pt,yshift=0.80em]#1.base east);}
+% \valbracenode{node}{label}: gray brace over a node, the value it holds to the right
+\newcommand\valbracenode[2]{\draw[tOptD,line width=.5pt,decorate,decoration={brace,amplitude=2.4pt}]
+  ([yshift=1.0em]#1.base west) -- ([yshift=1.0em]#1.base east)
+  node[anchor=south west,yshift=-2.2pt,inner sep=1pt,font=\rmfamily\small,text=tOptD]{#2};}
+% \valbrace{markA}{markB}{label}: gray brace over a span, its value to the right
+\newcommand\valbrace[3]{\draw[tOptD,line width=.5pt,decorate,decoration={brace,amplitude=2.4pt}]
+  ($(pic cs:#1)+(0,1.0em)$) -- ($(pic cs:#2)+(0,1.0em)$)
+  node[anchor=south west,yshift=-2.2pt,inner sep=1pt,font=\rmfamily\small,text=tOptD]{#3};}
+
+% ---------------------------------------------------------------- data flow
+\tikzset{
+  flow/.style={draw=#1!60,rounded corners=3pt,line width=1.1pt,
+    font=\ttfamily\bfseries\small,inner sep=4pt,align=center},
+  flow/.default=black,
+  flowedge/.style={draw=tOptD,line width=.6pt,-{Stealth[length=5pt]}},
+  flowlabel/.style={font=\ttfamily\small,above,inner sep=1.5pt,align=center},
+}
+% \groupbrace{first}{last}{label}{hue}{above|below|right}
+\newcommand\groupbrace[5]{%
+  \ifnum\SU@strcmp{#5}{above}=0
+    \draw[#4!60,line width=1.1pt,decorate,decoration={brace,amplitude=7pt,raise=6pt}]
+      (#1.north west) -- (#2.north east) node[midway,above=15pt,font=\rmfamily\small,text=black]{#3};\fi
+  \ifnum\SU@strcmp{#5}{below}=0
+    \draw[#4!60,line width=1.1pt,decorate,decoration={brace,amplitude=7pt,raise=6pt,mirror}]
+      (#1.south west) -- (#2.south east) node[midway,below=15pt,font=\rmfamily\small,text=black]{#3};\fi
+  \ifnum\SU@strcmp{#5}{right}=0
+    \draw[#4!60,line width=1.1pt,decorate,decoration={brace,amplitude=7pt,raise=6pt}]
+      (#1.north east) -- (#2.south east) node[midway,right=15pt,font=\rmfamily\small,text=black,align=left]{#3};\fi}
+\RequirePackage{pdftexcmds}
+% A private name: defining \pdfstrcmp would make later packages take it for
+% the pdfTeX primitive, and every \usepackage after this file would fail.
+\let\SU@strcmp\pdf@strcmp
+
+% ================================================================ roles (v2)
+% One registry drives every tint cue: stanza tints, braces, inline marks in prose
+% and tables, listings emphasis, and the legend. Declare roles once, in the preamble.
+%   \defrole{value}{tYellow}{\$value}{the literal bound to a key}
+%   \rolewords{value}{$value,8080}   % no backslash before $; read by listings and the lint
+\newcommand\SU@roles{}
+\newcommand\SU@rolekeys{}
+\newcounter{SU@rolen}
+\newcommand\defrole[4]{%
+  \@namedef{SU@r@#1@t}{#2}\@namedef{SU@r@#1@k}{#3}\@namedef{SU@r@#1@m}{#4}%
+  \@namedef{SU@r@#1@w}{}%
+  \g@addto@macro\SU@roles{\SU@rolerow{#1}}%
+  \ifx\SU@rolekeys\@empty\gdef\SU@rolekeys{#1}\else\g@addto@macro\SU@rolekeys{,#1}\fi}
+\newcommand\rolewords[2]{\expandafter\edef\csname SU@r@#1@w\endcsname{\detokenize{#2}}}
+\newcommand\rtint[1]{\@ifundefined{SU@r@#1@t}%
+  {\PackageError{roles}{Unknown role `#1'}{Declare it with \string\defrole}}%
+  {\@nameuse{SU@r@#1@t}}}
+% \role{key}: registered token, tinted, inline (prose, tables, keys, captions)
+% \role[text]{key}: other text of the same role (a value, a variable that holds it)
+\DeclareRobustCommand\role[2][\relax]{\begingroup\edef\SU@c{\rtint{#2}}%
+  \tikz[baseline=(r.base)]\node[fill=\SU@c,rounded corners=1.2pt,inner sep=.9pt,
+    outer sep=0pt](r){\strut\ttfamily\ifx\relax#1\@nameuse{SU@r@#2@k}\else#1\fi};\endgroup}
+% \rl{text}{key}: \role[text]{key} for places where `[...]` would end an outer
+% optional argument, such as a listing's caption
+\DeclareRobustCommand\rl[2]{\role[{#1}]{#2}}
+% \TR{key}{text}: a drawn-stanza token tinted by role (queued like \T, drawn by \flushtints)
+\newcommand\TR[2]{\edef\SU@c{\rtint{#1}}\expandafter\T\expandafter{\SU@c}{#2}}
+% \capr{node}{key}: brace over a node, labeled with the role's token, in the role's dark hue
+\newcommand\capr[2]{\edef\SU@c{\rtint{#2}D}\capb{#1}{\@nameuse{SU@r@#2@k}}{\SU@c}}
+% legend generated from the registry
+\newcommand\SU@rolerow[1]{\swatch{\@nameuse{SU@r@#1@t}} & \texttt{\@nameuse{SU@r@#1@k}} & \@nameuse{SU@r@#1@m}\\}
+\newcommand\rolelegend{\noindent\begin{tabular}{@{}c l l@{}}\toprule
+  & \textsf{\bfseries Token} & \textsf{\bfseries Role}\\\midrule\SU@roles\bottomrule\end{tabular}}
+% listings: emphstyle may end in a one-argument macro, which receives the token
+\newcommand\lsttint[2]{\begingroup\setlength\fboxsep{0pt}\colorbox{#1}{\strut#2}\endgroup}
+% style=roles: one emph class per role, built from \rolewords at \begin{document}.
+% Attach it per listing: \begin{lstlisting}[style=roles] (the lint looks for it).
+% `-` is a letter here so that `may-depend-on` and crate names are one token.
+\newcommand\SU@lstkeys{alsoletter={\$-}}
+\AtBeginDocument{\setcounter{SU@rolen}{0}%
+  \@for\SU@k:=\SU@rolekeys\do{\stepcounter{SU@rolen}%
+    \xdef\SU@lstkeys{\unexpanded\expandafter{\SU@lstkeys},%
+      emph={[\arabic{SU@rolen}]\@nameuse{SU@r@\SU@k @w}},%
+      emphstyle={[\arabic{SU@rolen}]\noexpand\lsttint{\@nameuse{SU@r@\SU@k @t}}}}}%
+  \def\SU@tmp{\lstdefinestyle{roles}}\expandafter\SU@tmp\expandafter{\SU@lstkeys}}
+\endinput

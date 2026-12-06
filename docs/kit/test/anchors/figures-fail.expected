@@ -1,0 +1,2 @@
+anchor: figures/fig.tex: sample.nix does not contain the name "gam"
+anchor: figures/fig.tex: sample.nix: start "nowhere" matches 0 lines

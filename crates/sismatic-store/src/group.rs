@@ -103,6 +103,8 @@ pub trait GroupState: Send + Sync {
 /// setting's shape.
 pub fn expects(intent: &Intent) -> (FieldName, ReadValue) {
     let state = |state| (RECORDING_STATE_FIELD.to_owned(), ReadValue::State(state));
+    // Principle: total, wildcard-free match (algebraic data types): a new `Intent` variant
+    // fails to compile here until someone says what the device group should then report.
     match intent {
         Intent::StartRecording => state(RecordingState::Started),
         Intent::StopRecording => state(RecordingState::Stopped),
@@ -141,6 +143,8 @@ pub fn expects(intent: &Intent) -> (FieldName, ReadValue) {
 /// false alarm rather than a missed one, which is the safe direction for a
 /// signal whose whole job is to be noticed.
 pub fn satisfies(expected: &ReadValue, observed: &ReadValue) -> bool {
+    // Think: try equality first; only a `Text` expectation falls through, to be parsed in the
+    // shape the device answered in.
     match expected {
         // The common case, and the only one for the three lifecycle verbs.
         _ if expected == observed => true,
@@ -151,6 +155,8 @@ pub fn satisfies(expected: &ReadValue, observed: &ReadValue) -> bool {
 
 /// Read `want` as a value of whatever shape `observed` turned out to be.
 fn matches_text(want: &str, observed: &ReadValue) -> bool {
+    // Principle: the decoded read is the authority on a field's shape: `want` is parsed as
+    // whatever variant `observed` is, so this crate never needs a table of setting types.
     match observed {
         // Reached only when the two strings differ, since `satisfies` tried
         // equality first — so these are `false` by the time they are evaluated,
@@ -174,6 +180,8 @@ fn matches_text(want: &str, observed: &ReadValue) -> bool {
 
 /// The spellings `sismatic-core`'s `Setting` encoder folds onto `1` and `0`.
 fn flag_of(text: &str) -> Option<bool> {
+    // Think: mirror the spellings `sismatic-core`'s `Setting` encoder accepts; one missing
+    // here reads as drifted, a false alarm rather than a missed one.
     match text.to_ascii_lowercase().as_str() {
         "1" | "true" | "on" | "yes" => Some(true),
         "0" | "false" | "off" | "no" => Some(false),
@@ -185,6 +193,8 @@ fn flag_of(text: &str) -> Option<bool> {
 /// `Serialize` impl produces, so a caller who writes what it read back agrees
 /// with itself.
 const fn state_name(state: RecordingState) -> &'static str {
+    // Think: spell each state as its `Serialize` impl does, so a caller who writes back what
+    // it read agrees with itself.
     match state {
         RecordingState::Stopped => "stopped",
         RecordingState::Started => "started",

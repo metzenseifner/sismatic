@@ -42,7 +42,10 @@ sismatic-api-types = { workspace = true }
 sismatic-http-api = { workspace = true, features = ["ui"] }
 sismatic-store = { workspace = true }
 sismatic-store-memory = { workspace = true }
-sismatic-sync = { workspace = true, features = ["driver"] }
+sismatic-sync = { workspace = true }
+# `status::connection_to_dto` and `status::auto_disabled_to_dto`, which
+# `status::RegistryStatus` applies to what it reads off the registry.
+sismatic-translate = { workspace = true }
 
 #  Third-party dependencies
 anyhow.workspace = true

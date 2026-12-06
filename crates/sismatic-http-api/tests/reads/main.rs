@@ -31,6 +31,11 @@
 //!
 //! [`MemoryStore`]: sismatic_store_memory::MemoryStore
 
+#![expect(
+    clippy::disallowed_types,
+    reason = "the tests seed the store through `WriteStore`, standing in for sismatic-sync; the crate itself may not name it (see its clippy.toml)"
+)]
+
 use std::net::TcpListener;
 use std::sync::Arc;
 

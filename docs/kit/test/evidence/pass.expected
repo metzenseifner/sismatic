@@ -1,0 +1,15 @@
+    error: the edge a -> b
+      a is kind `x`
+
+Values: 31 and a, b; a quote kind `x` and the edge.
+
+  Crate   I
+  ------- ------
+  a       0.50
+  b       1.00
+
+  : A table. {#tbl:t}
+
+  Token   Role    Meaning
+  ------- ------- ------------------------
+  from    crate   the crate that depends

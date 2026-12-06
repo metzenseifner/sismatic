@@ -4,13 +4,15 @@
 //! fine in-process type, but it is deliberately **not** reused here: doing so
 //! would make `api-types` depend on `core`, and since every client depends on
 //! `api-types`, that single edge would hand every frontend a compile path back
-//! to the device library — the exact coupling the workspace layout forbids
-//! (design note §2, "dependency direction as a partial order").
+//! to the device library. The workspace forbids that edge: kind `contract` may
+//! depend on no other workspace crate, declared under
+//! `[workspace.metadata.architecture]` in the root Cargo.toml and checked by
+//! `nix flake check`.
 //!
 //! So we re-declare the shape as plain serde DTOs. The translation
-//! `core::Value -> ReadValue` lives wherever both crates already meet —
-//! `sismatic-sync` (which writes reads) or `sismatic-db` — never here. This
-//! crate stays a pure description of bytes on the wire.
+//! `core::Value -> ReadValue` lives in `sismatic-translate::value`, which
+//! depends on both crates, never here. This crate stays a pure description of
+//! bytes on the wire.
 
 use std::collections::BTreeMap;
 

@@ -125,6 +125,8 @@ impl LiveSettings {
         store: MemoryStore,
         outbox: MemoryOutbox,
     ) -> (Self, Wiring) {
+        // Think: one `watch` channel per consumer (schedule, policy, drain rate); `Wiring` hands
+        // out the receivers and `LiveSettings` keeps the senders.
         let (schedule, schedule_rx) = watch::channel(schedules(&cfg.sync));
         let (policy, policy_rx) = watch::channel(cfg.store.clone());
         let (drain, drain_rx) = watch::channel(cfg.intent_relay.poll);
@@ -153,6 +155,8 @@ impl LiveSettings {
     /// is one critical section: two patches arriving at once are then applied in
     /// some order rather than both folded onto the config neither of them saw.
     fn publish(&self, current: &mut ServerConfig, next: ServerConfig) -> ConfigDocument {
+        // Think: `send_replace`, not `send`, because no receiver is a valid state; the budget and
+        // the retry limit have no loop, so they are set directly on the adapters.
         // `send_replace` rather than `send`, which fails when nothing is
         // listening. Nothing listening is a real state — every poll loop can be
         // disabled, and the driver's supervisor is still there — and it is not
@@ -201,6 +205,8 @@ impl LiveSettings {
 /// startup, and the two must agree.
 #[must_use]
 pub fn schedules(sync: &SyncConfig) -> Vec<FieldSchedule> {
+    // Think: project each `FieldConfig` onto the `FieldSchedule` the sync driver reads, one
+    // for one.
     sync.fields
         .iter()
         .map(|field| FieldSchedule {
@@ -218,6 +224,8 @@ pub fn schedules(sync: &SyncConfig) -> Vec<FieldSchedule> {
 /// has a third case for a config file that will not load, a thing no resolver
 /// has an opinion about.
 fn refuse(err: PatchError) -> ConfigRefusal {
+    // Principle: total, wildcard-free match (algebraic data types): a new `PatchError` fails to
+    // compile here until it has an HTTP refusal.
     match err {
         PatchError::Malformed(msg) => ConfigRefusal::Malformed(msg),
         PatchError::Fixed(msg) => ConfigRefusal::Fixed(msg),
@@ -231,6 +239,8 @@ impl LiveConfig for LiveSettings {
     }
 
     async fn apply(&self, patch: ConfigPatch) -> Result<ConfigDocument, ConfigRefusal> {
+        // Principle: one critical section per change: the `current` lock is held from `patched`
+        // through `publish`, so two patches cannot interleave.
         let mut current = self.locked();
         let next = patched(&current, &patch).map_err(refuse)?;
         let applied = self.publish(&mut current, next);
@@ -239,6 +249,8 @@ impl LiveConfig for LiveSettings {
     }
 
     async fn reload(&self) -> Result<ConfigDocument, ConfigRefusal> {
+        // Principle: one rule for every source: the file is applied as a patch through `patched`,
+        // so a reload that moves a fixed setting is refused the same way a `PATCH` is.
         // Read before the lock is taken, and read on this thread. It is a small
         // file — in Kubernetes, a symlink farm on a tmpfs — read on an operator
         // route that is called when a ConfigMap changes rather than per request,

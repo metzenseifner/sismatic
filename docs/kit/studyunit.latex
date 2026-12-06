@@ -1,0 +1,49 @@
+$-- The pandoc LaTeX template of every study unit: the document class, the kit's
+$-- style file, the shims pandoc's LaTeX writer expects, and the running head.
+$-- Metadata it reads (YAML front matter of the unit):
+$--   title       the topic, in the title block and the head ("Study unit · <title>")
+$--   subtitle    the line under the title
+$--   tag         a short monospace tag, printed at the right of the head
+$--   provenance  the line in the foot and under the title (the source
+$--               revision), set by the build
+$-- figures/roles.tex, the role registry, is written by the drawn stage.
+\documentclass[paper=a4,fontsize=10.5pt,parskip=half-,headings=standardclasses]{scrartcl}
+\usepackage{studyunit}
+\usepackage{longtable,calc,graphicx}
+\makeatletter
+% Correct order of tables after \paragraph (pandoc's default template does the same).
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+% Scale an image down to the text block, never up.
+\newsavebox\pandoc@box
+\newcommand*\pandocbounded[1]{%
+  \sbox\pandoc@box{#1}%
+  \Gscale@div\@tempa{\textheight}{\dimexpr\ht\pandoc@box+\dp\pandoc@box\relax}%
+  \Gscale@div\@tempb{\linewidth}{\wd\pandoc@box}%
+  \ifdim\@tempb\p@<\@tempa\p@\let\@tempa\@tempb\fi
+  \ifdim\@tempa\p@<\p@\scalebox{\@tempa}{\usebox\pandoc@box}%
+  \else\usebox{\pandoc@box}%
+  \fi}
+\makeatother
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+% Some stretch for lines with long monospace tokens, before a line runs into
+% the margin; the build fails on prose more than 2pt too wide.
+\setlength{\emergencystretch}{1.5em}
+$for(header-includes)$
+$header-includes$
+$endfor$
+% A unit without roles (the kit's smoke test) has no figures/roles.tex; a role
+% used without it still fails, as an unknown role.
+\IfFileExists{figures/roles.tex}{\input{figures/roles}}{}
+\SUhead{Study unit · $title$}{$tag$}{$provenance$}
+\begin{document}
+\begin{center}
+{\sffamily\bfseries\LARGE $title$}\par\smallskip
+$if(subtitle)$
+{\sffamily\large $subtitle$}\par\smallskip
+$endif$
+{\small Study unit · $provenance$}
+\end{center}
+\noindent\rule{\linewidth}{0.8pt}
+
+$body$
+\end{document}
