@@ -17,7 +17,7 @@ members = [
 
 # Shared across every member so a version/edition/license bump happens once.
 [workspace.package]
-version = "0.10.1"
+version = "1.0.0"
 edition = "2024"
 license = "ECL-2.0"
 
@@ -35,28 +35,31 @@ license = "ECL-2.0"
 # broke the v0.2.24 release; `release = false` in release-plz.toml does not
 # exempt a member, because `--workspace` has no per-package filter.
 #
-# `"0"` — not the workspace version — is the requirement, and the distinction is
-# the whole point. `^0` matches every 0.x, so there is nothing here to keep in
-# lockstep and nothing to rot; release-plz's `upgrade_requirement` only reassigns
-# the components a requirement spells out, so `0` rewrites to `0`, compares
-# equal, and is left alone. Every bump therefore lands in exactly one place —
-# `[workspace.package] version` above — which the members inherit. (At a 1.0
-# bump release-plz rewrites these to `1` on its own, which is what we'd want.)
+# The bare major (`"1"`) — not the workspace version — is the requirement, and
+# the distinction is the whole point. `^1` matches every 1.x, so there is
+# nothing here to keep in lockstep and nothing to rot; release-plz's
+# `upgrade_requirement` only reassigns the components a requirement spells out,
+# so `1` rewrites to `1`, compares equal, and is left alone. Every minor and
+# patch bump therefore lands in exactly one place — `[workspace.package]
+# version` above — which the members inherit. A *major* bump is the exception:
+# it is made by hand, and these nine move with it in the same commit, or
+# `nix flake check` (internal-dep-versions) rejects the workspace version as
+# unsatisfied. That is how 0.x became 1.0.0.
 #
 # So do not "tidy" these into exact pins. Exact pins are the older design and
 # they rotted: release-plz maintains only the pins of packages it actually
 # releases, so `sismatic-api-types` sat at 0.2.19 against a 0.2.20 workspace,
 # and cargo's caret rule hid it until the next release broke. And do not drop
 # the `version` again — that is the failure above.
-sismatic-api-types = { path = "crates/sismatic-api-types", version = "0" }
-sismatic-catalog-macros = { path = "crates/sismatic-catalog-macros", version = "0" }
-sismatic-core = { path = "crates/sismatic-core", version = "0" }
-sismatic-http-api = { path = "crates/sismatic-http-api", version = "0" }
-sismatic-intent-relay = { path = "crates/sismatic-intent-relay", version = "0" }
-sismatic-store = { path = "crates/sismatic-store", version = "0" }
-sismatic-store-memory = { path = "crates/sismatic-store-memory", version = "0" }
-sismatic-sync = { path = "crates/sismatic-sync", version = "0" }
-sismatic-translate = { path = "crates/sismatic-translate", version = "0" }
+sismatic-api-types = { path = "crates/sismatic-api-types", version = "1" }
+sismatic-catalog-macros = { path = "crates/sismatic-catalog-macros", version = "1" }
+sismatic-core = { path = "crates/sismatic-core", version = "1" }
+sismatic-http-api = { path = "crates/sismatic-http-api", version = "1" }
+sismatic-intent-relay = { path = "crates/sismatic-intent-relay", version = "1" }
+sismatic-store = { path = "crates/sismatic-store", version = "1" }
+sismatic-store-memory = { path = "crates/sismatic-store-memory", version = "1" }
+sismatic-sync = { path = "crates/sismatic-sync", version = "1" }
+sismatic-translate = { path = "crates/sismatic-translate", version = "1" }
 
 # Shared third-party
 # The read side's HTTP framework. `default-features = false` drops the response

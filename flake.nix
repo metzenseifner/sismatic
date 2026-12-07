@@ -1638,20 +1638,25 @@
                 offenders = lib.filter (d: !(ok d)) deps;
                 describe = d: "  ${d.file}: ${d.name} -> ${if d.req == null then "(no version field)" else d.req}";
 
+                # The workspace's major, as the bare requirement that spans it.
+                major = toString (lib.head workspace);
+
                 # Satisfied now is not enough: the exact pin `0.2.25` broke the first
                 # release crossing into 0.3.0 (`failed to select a version for the
-                # requirement`). Require `0`, `^0` or `*`, which survive every bump below 1.0.
+                # requirement`). Require the bare major (`1`, `^1`) or `*`, which survive
+                # every bump short of the next major. A major bump moves these by hand,
+                # in the same commit as [workspace.package] version.
                 bumpProof =
                   d:
                   d.req == "*"
                   || builtins.elem d.req [
-                    "0"
-                    "^0"
+                    major
+                    "^${major}"
                   ];
                 narrow = lib.filter (d: ok d && !(bumpProof d)) deps;
               in
               assert lib.assertMsg (narrow == [ ]) ''
-                Internal path dependencies pinned more narrowly than `0`:
+                Internal path dependencies pinned more narrowly than `${major}`:
                 ${lib.concatStringsSep "\n" (map describe narrow)}
                 These satisfy the current workspace version ${version}, so they look
                 fine today, but they will fail the next release that crosses the
@@ -1659,7 +1664,7 @@
                 can no longer select it:
                   failed to select a version for the requirement `<crate> = "^X.Y.Z"`
                   candidate versions found which didn't match: <new version>
-                Use `version = "0"` and declare the dep in [workspace.dependencies],
+                Use `version = "${major}"` and declare the dep in [workspace.dependencies],
                 consumed as `<crate>.workspace = true` — see the note there.
               '';
               assert lib.assertMsg (offenders == [ ]) ''
@@ -1668,9 +1673,9 @@
                 ${lib.concatStringsSep "\n" (map describe offenders)}
                 Every path dependency on a workspace member needs a `version` that
                 the workspace version satisfies, or release-plz's `cargo package
-                --workspace` fails and no release can be cut. Use `version = "0"`,
-                which covers every 0.x and never needs updating — see the note in
-                [workspace.dependencies]. Requirements other than the caret form
+                --workspace` fails and no release can be cut. Use `version = "${major}"`,
+                which covers every ${major}.x and needs updating only at a major bump —
+                see the note in [workspace.dependencies]. Requirements other than the caret form
                 (`0`, `0.2`, `^0.2.3`) or `*` are not understood by this check.
               '';
               assert lib.assertMsg (badSelf == [ ]) ''
