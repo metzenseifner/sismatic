@@ -84,7 +84,7 @@ queries devices on a schedule, an **intent relay** that drains queued writes to
 devices, and an **HTTP API** that serves what has been read.
 
 ```
-                  ┌──────────────┐  poll    ┌─────────────┐
+                   ┌──────────────┐  poll    ┌─────────────┐
    HTTP clients ──▶│ sismatic-    │◀────────▶│  Extron SMP │
    (dashboards,    │   server     │  writes  │  devices    │
     scripts, k8s)  └──────┬───────┘          └─────────────┘
@@ -141,21 +141,29 @@ http:
 $ sismatic-server -c configuration.yaml
 ```
 
-or in an OCI container
+or in an OCI container (`docker run --rm $IMAGE --env-schema` to list all
+environment variables):
 
-```
+```sh
 DOCKER="${CONTAINER_RUNTIME:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}"
-IMAGE=docker.io/metzenseifner/sismatic:latest
+IMAGE=ghcr.io/metzenseifner/sismatic:latest
+# IMAGE=docker.io/metzenseifner/sismatic:latest
 # IMAGE=quay.io/metzenseifner/sismatic:latest
-# IMAGE=ghcr.io/metzenseifner/sismatic:latest
 
-"$DOCKER" run --rm -p 8080:8080 \
-  -e SISMATIC_SERVER__INVENTORY__CONFIG_PATH=/etc/sismatic/inventory.yaml \
-  -e SISMATIC_SERVER__CONFIG=/etc/sismatic/configuration.yaml \
-  -v "$(pwd)/server_configuration.yaml:/etc/sismatic/configuration.yaml:ro,Z" \
-  -v "$(pwd)/inventory.yaml:/etc/sismatic/inventory.yaml:ro,Z" \
+"$DOCKER" run --rm -p 127.0.0.1:8080:8080 \
+  -e SISMATIC_SERVER__HTTP__HOST=0.0.0.0 \
+  -v "$(pwd)/configuration.yaml:/etc/sismatic/configuration.yaml:ro,Z" \
+  -v "$(pwd)/devices.yaml:/etc/sismatic/devices.yaml:ro,Z" \
   "$IMAGE"
 ```
+
+Because the image already reads `/etc/sismatic/configuration.yaml` and the
+referenced `inventory.config_path: devices.yaml` therein, the parameters `-c` or
+`-i` are optional. When binding to the loopback address `127.0.0.1`, you must
+override it as `0.0.0.0` to avoid binding to the container's own loopback
+address which a published container port cannot reach.
+See [Container image](#container-image) for
+replacing the config, and for keeping fleet edits across restarts.
 
 or
 
@@ -215,18 +223,20 @@ $ docker run --rm -p 8080:8080 quay.io/metzenseifner/sismatic:latest
 $ docker run --rm -p 8080:8080 docker.io/metzenseifner/sismatic:latest
 ```
 
-That runs with nothing mounted: the image carries an empty fleet, so the server
-comes up healthy on `0.0.0.0:8080` with `GET /health_check` answering and
-`GET /v1/inventory/devices` answering `[]`. Give it a real fleet by mounting a
-file over `/etc/sismatic/devices.yaml`, or by posting to `/v1/inventory`.
+That runs with nothing mounted: The image carries an empty fleet by default, so
+the server comes up healthy on `0.0.0.0:8080` with `GET /health_check` answering
+and `GET /v1/inventory/devices` answering `[]`. Give it a real fleet by mounting
+a file over `/etc/sismatic/devices.yaml`, or by posting to `/v1/inventory`.
 
 There is no base image and no Dockerfile. The content is the same statically
-linked musl binary the tarball above ships, plus two config files and an
-`/etc/passwd` — no shell, no package manager, no CA bundle. It runs as uid
-`65532` and needs no writable filesystem.
+linked musl binary as the one within the tarball. The only additional files are
+two config files and an `/etc/passwd` — no shell, no package manager, no CA
+bundle. It runs as uid `65532` and needs no writable filesystem.
 
-Every setting is reachable from the environment, which is the whole of how the
-image is configured:
+It is possible to configure the server with environment variables and only mount
+the inventory of devices file. Easily list supported environment variable with
+`docker run --rm ghcr.io/metzenseifner/sismatic:latest --env-schema` (`sismatic-server --env-schema`).
+
 
 ```console
 $ docker run --rm -p 8080:8080 \
@@ -235,6 +245,111 @@ $ docker run --rm -p 8080:8080 \
     -v ./devices.yaml:/etc/sismatic/devices.yaml:ro \
     ghcr.io/metzenseifner/sismatic:latest
 ```
+
+
+**Replacing the server config.** To change more than a few keys, mount a
+directory of your own over `/etc/sismatic`. The image reads
+`/etc/sismatic/configuration.yaml` without being told, and a relative
+`inventory.config_path` resolves against that file's directory, so the two
+files travel together and no `-c` or `-i` is needed:
+
+```text
+my-sismatic/
+├── configuration.yaml
+└── devices.yaml
+```
+
+```yaml
+# my-sismatic/configuration.yaml
+http:
+  host: 0.0.0.0      # required in a container; see below
+  port: 8080
+inventory:
+  config_path: devices.yaml
+sync:
+  interval_secs: 300
+  fields: ["*"]
+```
+
+```console
+$ docker run --rm -p 127.0.0.1:8080:8080 \
+    -v "$(pwd)/my-sismatic:/etc/sismatic:ro,Z" \
+    ghcr.io/metzenseifner/sismatic:latest
+```
+
+Furthermore, you can configure the container by mounting a directory rather than
+each file separately. This avoids the problem that a bind-mounted file cannot be
+changed at runtime. By bind-mounting the directory, a `POST /v1/config/reload`
+would read files changed on the host system unlike whereas a bind-mounted file
+would only reflect the state of the file at the time the mount was created.
+
+an editor that saves by replacing the file leaves a
+single-file bind mount pointing at the old copy, so [`POST
+/v1/config/reload`](#changing-configuration-while-it-runs) would keep reading
+what you meant to change. The environment still wins over the mounted file, as
+above.
+[`server_configuration.yaml`](crates/sismatic-server/server_configuration.yaml)
+is the fully commented starting point; it binds `127.0.0.1`, which is right for
+the binary on a host and must become `0.0.0.0` in a container.
+
+Note about `0.0.0.0` security: It is only safe within a container. The
+container's network namespace is a boundary: the port is reachable from wherever
+`-p` publishes it, and nowhere else. A bare `-p 8080:8080` publishes on every
+interface of the host, and the API has no authentication — anyone who reaches it
+can start recordings, change the config, and export the fleet with its device
+passwords
+(`GET /v1/inventory/config/export?include_secrets=true`). This is why the
+default configuration binds to `127.0.0.1`.
+
+**Persisting mutable fleet changes across restarts.** Devices added or changed through
+`/v1/inventory` live in the process and are gone at the next start, unless
+[`inventory.runtime_config_path`](#inventory) names a file to persist them to.
+That file makes sense on 
+
+- A writable volume that outlives the
+container.
+- It must be an absolute path, since a relative one would
+resolve from the read-only path, `/etc/sismatic`.
+
+```yaml
+# my-sismatic/configuration.yaml
+inventory:
+  config_path: devices.yaml
+  runtime_config_path: /var/lib/sismatic/devices.state.yaml
+```
+
+The server runs as uid `65532`, and the image's `/var/lib/sismatic` is owned by
+root, so the volume has to be made writable for that user. A fresh named volume
+would copy the incorrect root ownership of the `/var/lib/sismatic` directory and
+not work.
+
+A host directory does:
+
+```console
+$ mkdir -p state
+
+# Podman: `U` chowns the directory to the container's user
+$ podman run --rm -p 127.0.0.1:8080:8080 \
+    -v "$(pwd)/my-sismatic:/etc/sismatic:ro,Z" \
+    -v "$(pwd)/state:/var/lib/sismatic:U,Z" \
+    ghcr.io/metzenseifner/sismatic:latest
+
+# Docker on Linux: hand the directory to uid 65532 first
+$ sudo chown 65532:65532 state
+$ docker run --rm -p 127.0.0.1:8080:8080 \
+    -v "$(pwd)/my-sismatic:/etc/sismatic:ro,Z" \
+    -v "$(pwd)/state:/var/lib/sismatic:Z" \
+    ghcr.io/metzenseifner/sismatic:latest
+```
+
+If the ownership wrong it will fail quietly.
+The server logs that the changes could not be persisted and will not survive a restart.
+Note that the state file **wins at startup**, so
+changes to the read-only inventory of devices will have no effect until `POST /v1/inventory/config/reset`
+overrides the runtime config with data from the read-only inventory of devices
+file. Remember that the runtime mutable state file also holds device
+credentials, because it exists to be loadable, so protect `state/` like a
+secret.
 
 See [Deployment](docs/deployment.md) for Kubernetes manifests, which
 `nix build .#k8s` generates for the version you are running.
