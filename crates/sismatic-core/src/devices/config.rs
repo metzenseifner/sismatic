@@ -9,10 +9,10 @@
 //! unread, so a section for projectors, cameras or door controllers can sit
 //! beside this one without sismatic having an opinion on its contents. What
 //! sismatic does check is its own section, strictly (an unknown key there is an
-//! error), including the section's own `schema_version`, which this build
-//! requires to be [`SCHEMA_VERSION`]. The version is the section's and not the
-//! document's: each consumer versions what it owns. See [`InventoryDocument`]
-//! and [`SCHEMA`].
+//! error), including the section's own `schema_version`, which names the
+//! layout the rest of the section is read with (see [`SchemaVersion`] for the
+//! ones this build reads). The version is the section's and not the document's:
+//! each consumer versions what it owns. See [`read_section`] and [`SCHEMA`].
 //!
 //! ```yaml
 //! # yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json
@@ -123,8 +123,9 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
-use serde::de::{self, IgnoredAny, MapAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
+#[cfg(any(feature = "toml", feature = "yaml", feature = "json"))]
+use serde::de::DeserializeOwned;
 
 // Re-exported rather than left for each consumer to depend on `uuid` itself.
 // It appears in a *public* field of `DeviceConfig`, so a crate that builds one
@@ -132,6 +133,11 @@ use serde::{Deserialize, Deserializer};
 // version skew between the two makes the field unassignable with an error that
 // says nothing about versions. One re-export is the whole fix.
 pub use uuid::Uuid;
+
+mod inventory;
+mod v2;
+
+pub use inventory::{InventorySource, SchemaVersion, read_section};
 
 use crate::protocol::instructions::query::Query;
 use crate::protocol::instructions::register::Register;
@@ -193,32 +199,31 @@ const DEFAULT_AUTO_DISABLE_AFTER: u32 = 2;
 /// on; see [`DeviceConfig::self_heal`].
 const DEFAULT_SELF_HEAL_SECS: u64 = 0;
 
-/// The `sismatic.schema_version` this build reads, and the one it writes.
+/// The `sismatic.schema_version` this build writes: [`SchemaVersion::CURRENT`].
 ///
-/// Exactly one, not a range. Version 1 is the flat layout from before the
-/// inventory was shared — `defaults`, `devices` and `groups` at the top level,
-/// with no version key at all — and it is refused rather than read, because a
-/// top-level `devices` in a shared file may now be another consumer's.
-///
-/// The version of sismatic's section only. Other sections of the same file
-/// version themselves, or don't; nothing here reads them.
-pub const SCHEMA_VERSION: u32 = 2;
+/// It reads every version in [`SchemaVersion::ALL`]. Version 1 is the flat
+/// layout from before the inventory was shared — `defaults`, `devices` and
+/// `groups` at the top level, with no version key at all — and it is refused
+/// rather than read, because a top-level `devices` in a shared file may now be
+/// another consumer's.
+pub const SCHEMA_VERSION: u32 = SchemaVersion::CURRENT.number();
 
 /// Where [`SCHEMA`] is published, for a file's `$schema` reference:
 /// `# yaml-language-server: $schema=<this>` in YAML, `#:schema <this>` in TOML.
 ///
-/// The version is in the file name rather than only inside the document, so a
-/// later version is published *beside* this one and a file pinned to v2 keeps
-/// validating against v2 after `main` moves on.
-pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json";
+/// The version is in the file name rather than only inside the document, so
+/// each layout's schema is published *beside* the others and a file pinned to
+/// one keeps validating after `main` moves on.
+pub const SCHEMA_URL: &str = SchemaVersion::CURRENT.schema_url();
 
-/// The JSON Schema (draft-07) of an inventory whose `sismatic` section is at
+/// The JSON Schema (2020-12) of an inventory whose `sismatic` section is at
 /// [`SCHEMA_VERSION`], as published at [`SCHEMA_URL`].
 ///
 /// It pins down the `sismatic` section and leaves every other top-level key
-/// open, which is the same contract [`InventoryDocument`] enforces. The two are written separately; the tests compare the schema's
-/// key sets with the ones serde derives, so neither can gain a key alone.
-pub const SCHEMA: &str = include_str!("../../schemas/inventory.v2.schema.json");
+/// open, which is the same contract the loader enforces. Generated from the
+/// types the loader reads with (the `schema` feature), and committed; a test
+/// keeps the two equal. Each other layout's is [`SchemaVersion::schema`].
+pub const SCHEMA: &str = SchemaVersion::CURRENT.schema();
 
 /// The namespace every device UUID is derived under.
 ///
@@ -594,48 +599,78 @@ pub fn load(path: impl AsRef<Path>) -> Result<Resolved, ConfigError> {
 pub fn load_raw(path: impl AsRef<Path>) -> Result<RawConfig, ConfigError> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Io(e.to_string()))?;
-    let document: InventoryDocument = match path.extension().and_then(|e| e.to_str()) {
+    match path.extension().and_then(|e| e.to_str()) {
         #[cfg(feature = "toml")]
-        Some("toml") => toml::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))?,
+        Some("toml") => parse(&Toml(&text)),
         #[cfg(feature = "yaml")]
-        Some("yaml") | Some("yml") => {
-            serde_saphyr::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))?
-        }
+        Some("yaml") | Some("yml") => parse(&Yaml(&text)),
         #[cfg(feature = "json")]
-        Some("json") => {
-            serde_json::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))?
-        }
-        other => {
-            return Err(ConfigError::UnsupportedFormat(
-                other.unwrap_or("").to_string(),
-            ));
-        }
-    };
-    Ok(document.sismatic)
+        Some("json") => parse(&Json(&text)),
+        other => Err(ConfigError::UnsupportedFormat(
+            other.unwrap_or("").to_string(),
+        )),
+    }
 }
 
 /// Deserialize TOML inventory text, then [`resolve_config`] its `sismatic` section.
 #[cfg(feature = "toml")]
 pub fn from_toml_str(text: &str) -> Result<Resolved, ConfigError> {
-    let document: InventoryDocument =
-        toml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    resolve_config(document.sismatic)
+    resolve_config(parse(&Toml(text))?)
 }
 
 /// Deserialize JSON inventory text, then [`resolve_config`] its `sismatic` section.
 #[cfg(feature = "json")]
 pub fn from_json_str(text: &str) -> Result<Resolved, ConfigError> {
-    let document: InventoryDocument =
-        serde_json::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    resolve_config(document.sismatic)
+    resolve_config(parse(&Json(text))?)
 }
 
 /// Deserialize YAML inventory text, then [`resolve_config`] its `sismatic` section.
 #[cfg(feature = "yaml")]
 pub fn from_yaml_str(text: &str) -> Result<Resolved, ConfigError> {
-    let document: InventoryDocument =
-        serde_saphyr::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    resolve_config(document.sismatic)
+    resolve_config(parse(&Yaml(text))?)
+}
+
+#[cfg(any(feature = "toml", feature = "yaml", feature = "json"))]
+fn parse(source: &impl InventorySource) -> Result<RawConfig, ConfigError> {
+    read_section(source).map_err(|e| ConfigError::Parse(e.to_string()))
+}
+
+/// Inventory text, one wrapper per format, each read as often as
+/// [`read_section`] needs.
+#[cfg(feature = "toml")]
+struct Toml<'a>(&'a str);
+
+#[cfg(feature = "toml")]
+impl InventorySource for Toml<'_> {
+    type Error = toml::de::Error;
+
+    fn deserialize<T: DeserializeOwned>(&self) -> Result<T, Self::Error> {
+        toml::from_str(self.0)
+    }
+}
+
+#[cfg(feature = "yaml")]
+struct Yaml<'a>(&'a str);
+
+#[cfg(feature = "yaml")]
+impl InventorySource for Yaml<'_> {
+    type Error = serde_saphyr::Error;
+
+    fn deserialize<T: DeserializeOwned>(&self) -> Result<T, Self::Error> {
+        serde_saphyr::from_str(self.0)
+    }
+}
+
+#[cfg(feature = "json")]
+struct Json<'a>(&'a str);
+
+#[cfg(feature = "json")]
+impl InventorySource for Json<'_> {
+    type Error = serde_json::Error;
+
+    fn deserialize<T: DeserializeOwned>(&self) -> Result<T, Self::Error> {
+        serde_json::from_str(self.0)
+    }
 }
 
 /// Format-agnostic entry point: consume an already-parsed [`RawConfig`] and
@@ -942,123 +977,6 @@ fn require<T>(device: &str, field: &'static str, value: Option<T>) -> Result<T, 
     })
 }
 
-// ---- the shared inventory document ---------------------------------------
-
-/// The top-level keys of an inventory written in the layout from before it was
-/// shared. Used only to make the refusal of such a file say what to do.
-const PRE_V2_KEYS: [&str; 5] = ["defaults", "devices", "device", "groups", "group"];
-
-/// An inventory file, as sismatic reads it: its `sismatic` section, and nothing
-/// else.
-///
-/// The document itself has no shape sismatic insists on. Every top-level key
-/// but `sismatic` belongs to another consumer, carries that consumer's own
-/// versioning if it has any, and is skipped as [`IgnoredAny`] — consumed, never
-/// interpreted — so its contents cannot fail sismatic's load, whatever they
-/// hold. There is deliberately no document-wide version: in a file several
-/// tools share, a top-level version would have to be owned by one of them, and
-/// would change whenever any of them did. Sismatic's version is its section's,
-/// [`RawConfig`]'s `schema_version`.
-///
-/// Hand-written `Deserialize`, not a derive, because a derive offers only two
-/// answers for unknown keys and this needs a third: `deny_unknown_fields` would
-/// refuse another consumer's section, and leaving it off would let a misspelled
-/// `sismtic` disappear along with everything else. Here the section is
-/// required, so a misspelling is a missing section.
-///
-/// Works with any self-describing serde format, which is how the Python SDK
-/// hands one over as a `dict`.
-#[derive(Debug, Default, Clone)]
-pub struct InventoryDocument {
-    /// Sismatic's section.
-    pub sismatic: RawConfig,
-}
-
-impl<'de> Deserialize<'de> for InventoryDocument {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(InventoryVisitor)
-    }
-}
-
-struct InventoryVisitor;
-
-impl<'de> Visitor<'de> for InventoryVisitor {
-    type Value = InventoryDocument;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an inventory mapping with a `sismatic` section")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut sismatic: Option<RawConfig> = None;
-        let mut pre_v2_key: Option<String> = None;
-
-        while let Some(key) = map.next_key::<String>()? {
-            if key == "sismatic" {
-                if sismatic.is_some() {
-                    return Err(de::Error::duplicate_field("sismatic"));
-                }
-                sismatic = Some(map.next_value()?);
-            } else {
-                // Not ours: skipped unread. Remembered only so a pre-v2 file
-                // is refused with directions rather than a bare "missing".
-                if pre_v2_key.is_none() && PRE_V2_KEYS.contains(&key.as_str()) {
-                    pre_v2_key = Some(key);
-                }
-                map.next_value::<IgnoredAny>()?;
-            }
-        }
-
-        match sismatic {
-            Some(sismatic) => Ok(InventoryDocument { sismatic }),
-            None => Err(de::Error::custom(format!(
-                "missing the `sismatic` section{}",
-                migration_hint(pre_v2_key.as_deref())
-            ))),
-        }
-    }
-}
-
-/// Why a `schema_version` other than [`SCHEMA_VERSION`] is refused.
-fn unsupported_version(found: u32) -> String {
-    if found < SCHEMA_VERSION {
-        format!(
-            "`sismatic.schema_version: {found}` is an older layout this build no longer reads; \
-             it reads `schema_version: {SCHEMA_VERSION}`{}",
-            migration_hint(Some(""))
-        )
-    } else {
-        format!(
-            "`sismatic.schema_version: {found}` is newer than this build, which reads \
-             `schema_version: {SCHEMA_VERSION}`; upgrade sismatic to read this file"
-        )
-    }
-}
-
-/// What to do about a refused document, said once for every error a refusal
-/// can produce.
-///
-/// The migration directions only when a pre-v2 key was seen at the top level,
-/// or the version was an old one (`pre_v2_key` is `Some("")`). Anything else,
-/// such as a device template or another tool's file, gets just the schema.
-fn migration_hint(pre_v2_key: Option<&str>) -> String {
-    let Some(key) = pre_v2_key else {
-        return format!(". Schema: {SCHEMA_URL}");
-    };
-    let seen = if key.is_empty() {
-        String::new()
-    } else {
-        format!(" (found a top-level `{key}`, which is the pre-v2 layout)")
-    };
-    format!(
-        "{seen}. To migrate a pre-v2 devices file, move `defaults`, `devices` and `groups` \
-         under a top-level `sismatic` key and add `schema_version: {SCHEMA_VERSION}` beside \
-         them (TOML: `[sismatic]` with `schema_version = {SCHEMA_VERSION}`, then \
-         `[sismatic.defaults]`, `[[sismatic.devices]]`, `[[sismatic.groups]]`); the singular \
-         `device` and `group` are no longer accepted. Schema: {SCHEMA_URL}"
-    )
-}
-
 // ---- raw deserialization mirror of the file ------------------------------
 
 /// The `sismatic` section of an inventory as written, before any default is
@@ -1074,15 +992,10 @@ fn migration_hint(pre_v2_key: Option<&str>) -> String {
 ///
 /// # Versioning
 ///
-/// The section states its own `schema_version`, and deserializing one requires
-/// it to be [`SCHEMA_VERSION`]. The version is checked and not kept: a parsed
-/// `RawConfig` can only be the current layout, so a field for it would only
-/// ever hold one value, and every struct literal in the workspace would have to
-/// spell it.
-///
-/// That check is why `Deserialize` is hand-written. Every other key is exactly
-/// what `#[derive(Deserialize)]` with `deny_unknown_fields` and
-/// `#[serde(default)]` would accept.
+/// Version-neutral, and so not `Deserialize` itself: a file states its
+/// section's `schema_version`, that version picks a layout, and each layout
+/// converts into this (see [`read_section`]). The version is not kept, because
+/// once read it has done its job, and every layout means the same fleet.
 #[derive(Debug, Default, Clone)]
 pub struct RawConfig {
     pub defaults: Defaults,
@@ -1090,87 +1003,15 @@ pub struct RawConfig {
     pub groups: Vec<RawGroup>,
 }
 
-/// The keys of a `sismatic` section, in the order the schema lists them.
-const SECTION_FIELDS: &[&str] = &["schema_version", "defaults", "devices", "groups"];
-
-impl<'de> Deserialize<'de> for RawConfig {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_struct("RawConfig", SECTION_FIELDS, SectionVisitor)
-    }
-}
-
-struct SectionVisitor;
-
-impl<'de> Visitor<'de> for SectionVisitor {
-    type Value = RawConfig;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the `sismatic` section: a mapping with `schema_version: {SCHEMA_VERSION}`"
-        )
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut version: Option<u32> = None;
-        let mut defaults: Option<Defaults> = None;
-        let mut devices: Option<Vec<RawDevice>> = None;
-        let mut groups: Option<Vec<RawGroup>> = None;
-
-        fn once<T, E: de::Error>(slot: &Option<T>, key: &'static str) -> Result<(), E> {
-            match slot {
-                Some(_) => Err(E::duplicate_field(key)),
-                None => Ok(()),
-            }
-        }
-
-        while let Some(key) = map.next_key::<String>()? {
-            match key.as_str() {
-                "schema_version" => {
-                    once(&version, "schema_version")?;
-                    let found: u32 = map.next_value()?;
-                    if found != SCHEMA_VERSION {
-                        return Err(de::Error::custom(unsupported_version(found)));
-                    }
-                    version = Some(found);
-                }
-                "defaults" => {
-                    once(&defaults, "defaults")?;
-                    defaults = Some(map.next_value()?);
-                }
-                "devices" => {
-                    once(&devices, "devices")?;
-                    devices = Some(map.next_value()?);
-                }
-                "groups" => {
-                    once(&groups, "groups")?;
-                    groups = Some(map.next_value()?);
-                }
-                other => return Err(de::Error::unknown_field(other, SECTION_FIELDS)),
-            }
-        }
-
-        if version.is_none() {
-            return Err(de::Error::custom(format!(
-                "the `sismatic` section is missing `schema_version`; this build reads \
-                 `schema_version: {SCHEMA_VERSION}`{}",
-                migration_hint(Some(""))
-            )));
-        }
-        Ok(RawConfig {
-            defaults: defaults.unwrap_or_default(),
-            devices: devices.unwrap_or_default(),
-            groups: groups.unwrap_or_default(),
-        })
-    }
-}
-
 /// Every field is optional: a default only applies where a device omits it.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct Defaults {
+    #[cfg_attr(feature = "schema", schema(maximum = 65535))]
     pub port: Option<u16>,
     pub username: Option<String>,
+    #[cfg_attr(feature = "schema", schema(value_type = Option<String>))]
     pub password: Option<Password>,
     pub connect_secs: Option<u64>,
     pub exchange_secs: Option<u64>,
@@ -1193,11 +1034,14 @@ pub struct Defaults {
 /// A device as written: `id` and `host` are required, the rest may inherit.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct RawDevice {
     pub id: String,
     pub host: String,
+    #[cfg_attr(feature = "schema", schema(maximum = 65535))]
     pub port: Option<u16>,
     pub username: Option<String>,
+    #[cfg_attr(feature = "schema", schema(value_type = Option<String>))]
     pub password: Option<Password>,
     pub connect_secs: Option<u64>,
     pub exchange_secs: Option<u64>,
@@ -1216,8 +1060,11 @@ pub struct RawDevice {
 /// default barrier would be a claim about device groups this file cannot make.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub struct RawGroup {
     pub id: String,
+    // `resolve_config` refuses an empty group; the schema says so up front.
+    #[cfg_attr(feature = "schema", schema(min_items = 1))]
     pub devices: Vec<String>,
     /// Unset means "derive it from the members" — see [`GroupConfig::barrier_timeout`].
     pub barrier_timeout_secs: Option<u64>,
@@ -1244,6 +1091,7 @@ pub struct RawGroup {
 /// which is the good kind of breaking.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(utoipa::ToSchema))]
 pub enum RawBarrier {
     FailBatch,
     DispatchReady,
@@ -1493,11 +1341,30 @@ host = "10.0.0.1"
     }
 
     #[test]
-    fn only_the_current_schema_version_is_read() {
+    fn only_supported_schema_versions_are_read() {
         let older = refusal("[sismatic]\nschema_version = 1\n");
         assert!(older.contains("older layout"), "{older}");
-        let newer = refusal("[sismatic]\nschema_version = 3\n");
+        let newer = refusal("[sismatic]\nschema_version = 99\n");
         assert!(newer.contains("upgrade sismatic"), "{newer}");
+    }
+
+    /// The version decides the layout, so it is read before anything the
+    /// layout would decide — wherever in the section it is written. A file from
+    /// a newer sismatic, whose section this build could not even parse, says
+    /// so instead of failing on the first key it does not understand.
+    #[test]
+    fn the_version_is_read_before_the_layout_it_names() {
+        let reshaped = refusal(
+            r#"
+[sismatic]
+devices = { atrium = { host = "10.0.0.7" } }
+retired_key = true
+schema_version = 99
+"#,
+        );
+        assert!(reshaped.contains("upgrade sismatic"), "{reshaped}");
+        // And it is refused at the value, not wherever the section starts.
+        assert!(reshaped.contains("line 5"), "{reshaped}");
     }
 
     /// The point of the shared inventory: another consumer's section is never
@@ -2406,176 +2273,5 @@ sismatic:
             from_yaml_str(include_str!("../../tests/fixtures/demo_inventory.yaml")).unwrap();
         assert_eq!(resolved.devices.len(), 11);
         assert_eq!(resolved.groups.len(), 5);
-    }
-}
-
-/// [`SCHEMA`] is hand-written; these hold it to the types it describes. Each
-/// key set is read off the serde derive itself (the `fields` a derived
-/// `Deserialize` hands its deserializer), so a key added to a `Raw*` struct and
-/// not to the schema, or the reverse, fails here rather than in an editor.
-#[cfg(test)]
-mod schema_tests {
-    use std::collections::BTreeSet;
-
-    use serde::de::{self, Deserialize, Deserializer, Visitor};
-    use serde_json::Value;
-
-    use super::*;
-
-    /// The field (or variant) names a derived `Deserialize` declares.
-    fn serde_names<T: for<'de> Deserialize<'de>>() -> BTreeSet<&'static str> {
-        struct Probe<'a>(&'a mut &'static [&'static str]);
-
-        impl<'de> Deserializer<'de> for Probe<'_> {
-            type Error = de::value::Error;
-
-            fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
-                Err(de::Error::custom("probe"))
-            }
-
-            fn deserialize_struct<V: Visitor<'de>>(
-                self,
-                _: &'static str,
-                fields: &'static [&'static str],
-                _: V,
-            ) -> Result<V::Value, Self::Error> {
-                *self.0 = fields;
-                Err(de::Error::custom("probe"))
-            }
-
-            fn deserialize_enum<V: Visitor<'de>>(
-                self,
-                _: &'static str,
-                variants: &'static [&'static str],
-                _: V,
-            ) -> Result<V::Value, Self::Error> {
-                *self.0 = variants;
-                Err(de::Error::custom("probe"))
-            }
-
-            serde::forward_to_deserialize_any! {
-                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-                bytes byte_buf option unit unit_struct newtype_struct seq tuple
-                tuple_struct map identifier ignored_any
-            }
-        }
-
-        let mut names: &'static [&'static str] = &[];
-        let _ = T::deserialize(Probe(&mut names));
-        assert!(!names.is_empty(), "the probe saw no struct or enum");
-        names.iter().copied().collect()
-    }
-
-    fn schema() -> Value {
-        serde_json::from_str(SCHEMA).expect("SCHEMA is JSON")
-    }
-
-    fn keys(object: &Value) -> BTreeSet<&str> {
-        object
-            .as_object()
-            .expect("an object")
-            .keys()
-            .map(String::as_str)
-            .collect()
-    }
-
-    fn strings(array: &Value) -> BTreeSet<&str> {
-        array
-            .as_array()
-            .expect("an array")
-            .iter()
-            .map(|v| v.as_str().expect("a string"))
-            .collect()
-    }
-
-    #[test]
-    fn the_schema_names_its_own_url_and_version() {
-        let schema = schema();
-        assert_eq!(schema["$id"], SCHEMA_URL);
-        assert_eq!(
-            schema["definitions"]["section"]["properties"]["schema_version"]["const"],
-            SCHEMA_VERSION
-        );
-        assert_eq!(strings(&schema["required"]), BTreeSet::from(["sismatic"]));
-        // The shared-inventory contract: other top-level sections are open.
-        assert_ne!(schema["additionalProperties"], Value::Bool(false));
-    }
-
-    #[test]
-    fn every_section_key_set_matches_its_struct() {
-        let schema = schema();
-        let definitions = &schema["definitions"];
-        assert_eq!(
-            keys(&definitions["section"]["properties"]),
-            serde_names::<RawConfig>()
-        );
-        assert_eq!(
-            keys(&definitions["defaults"]["properties"]),
-            serde_names::<Defaults>()
-        );
-        assert_eq!(
-            keys(&definitions["device"]["properties"]),
-            serde_names::<RawDevice>()
-        );
-        assert_eq!(
-            keys(&definitions["group"]["properties"]),
-            serde_names::<RawGroup>()
-        );
-        assert_eq!(
-            strings(&definitions["barrier"]["enum"]),
-            serde_names::<RawBarrier>()
-        );
-        for strict in ["section", "defaults", "device", "group"] {
-            assert_eq!(
-                definitions[strict]["additionalProperties"],
-                Value::Bool(false),
-                "`{strict}` is strict in the loader, so it is strict in the schema"
-            );
-        }
-    }
-
-    /// `required` agrees with the loader in both directions: an object of only
-    /// the required keys loads, and dropping any one of them does not.
-    #[test]
-    fn required_keys_match_what_the_loader_requires() {
-        fn check<T: for<'de> Deserialize<'de>>(definition: &Value, sample: Value) {
-            let required = strings(&definition["required"]);
-            let only_required: serde_json::Map<String, Value> = sample
-                .as_object()
-                .unwrap()
-                .iter()
-                .filter(|(k, _)| required.contains(k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            assert_eq!(
-                only_required.len(),
-                required.len(),
-                "sample lacks a required key"
-            );
-            serde_json::from_value::<T>(Value::Object(only_required.clone()))
-                .expect("the required keys alone load");
-            for key in &required {
-                let mut without = only_required.clone();
-                without.remove(*key);
-                assert!(
-                    serde_json::from_value::<T>(Value::Object(without)).is_err(),
-                    "`{key}` is marked required but the loader accepts its absence"
-                );
-            }
-        }
-        let schema = schema();
-        let definitions = &schema["definitions"];
-        check::<RawConfig>(
-            &definitions["section"],
-            serde_json::json!({ "schema_version": SCHEMA_VERSION, "devices": [] }),
-        );
-        check::<RawDevice>(
-            &definitions["device"],
-            serde_json::json!({ "id": "a", "host": "10.0.0.1", "port": 22023 }),
-        );
-        check::<RawGroup>(
-            &definitions["group"],
-            serde_json::json!({ "id": "g", "devices": ["a"], "barrier": "fail_batch" }),
-        );
     }
 }

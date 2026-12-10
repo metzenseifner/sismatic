@@ -40,6 +40,10 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 uuid.workspace = true
 secrecy = { workspace = true, features = ["serde"] }
+# Generates the inventory JSON Schema from the types the loader reads with.
+# Only this crate's own tests need it (see the dev-dependency below); nothing
+# links it into a front-end.
+utoipa = { workspace = true, optional = true }
 
 [features]
 # Real SSH transport (russh). Heavy native dep, so the pure layers and
@@ -56,6 +60,9 @@ toml = ["dep:toml"]
 # so an existing `features = ["json"]` keeps working.
 json = []
 yaml = ["dep:serde-saphyr"]
+# `SchemaVersion::generate_schema`, which the committed
+# `schemas/inventory.v*.schema.json` files are compared against.
+schema = ["dep:utoipa"]
 # The simulated device: an SSH *server* that answers SIS requests from a YAML
 # config. Off by default so it never links into the production front-ends —
 # `ssh` alone gives you the client transport, not this.
@@ -90,4 +97,7 @@ tokio = { workspace = true, features = ["test-util"] }
 # cannot yet be found: "no matching package named `sismatic-core` found". That
 # wedged release-plz on the v0.9.0 baseline. `nix flake check`
 # (internal-dep-versions) enforces this form.
-sismatic-core = { path = ".", features = ["simulator"] }
+#
+# `schema` likewise: it is what keeps the committed inventory schemas equal to
+# the types they are generated from, so those tests have to run every time.
+sismatic-core = { path = ".", features = ["simulator", "schema"] }

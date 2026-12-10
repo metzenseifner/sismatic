@@ -595,7 +595,10 @@ and an unknown key there is an error.
 The section declares its own version, `schema_version: 2`, inside `sismatic:`.
 The version belongs to the section, not the file: each tool sharing the
 inventory versions its own section, so one tool's layout change never touches
-another's. A file without a `sismatic` section or a section without
+another's. The version names the layout the rest of the section is read with,
+and it is read first, wherever it is written in the section. A build reads every
+layout it supports and writes the newest one, so a file from a newer sismatic is
+refused as newer, not as malformed. Today 2 is the only layout. A file without a `sismatic` section or a section without
 `schema_version`, including any devices file written before 2.0 with
 `defaults`, `devices` and `groups` at the top level, is refused with directions
 for migrating it. To migrate, move those three keys under `sismatic:` and add
@@ -623,6 +626,15 @@ with `<url>` being `https://raw.githubusercontent.com/metzenseifner/sismatic/mai
 The version is in the file name, so a later layout gets a new file and an
 inventory pinned to v2 keeps validating. `GET /v1/inventory/config/export` writes this
 reference into every export.
+
+The schema is JSON Schema 2020-12. It uses only constructs that draft-07
+validators treat the same way, so editors that predate 2020-12 validate with it
+too. It is generated from the Rust types the loader reads with, not written by
+hand, so the two cannot disagree. After changing those types, regenerate it with
+`UPDATE_SCHEMA=1 cargo test -p sismatic-core --lib published_schema`; the test
+fails until the committed file matches. A layout's schema is frozen once it has
+shipped: the test refuses to regenerate an older layout's file, and explains how
+to keep that layout's types unchanged instead.
 
 <table>
 <tr><th>YAML — <code>inventory.yaml</code></th><th>TOML — <code>inventory.toml</code></th></tr>

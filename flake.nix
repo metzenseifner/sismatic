@@ -1700,13 +1700,42 @@
               pkgs.runCommand "inventory-schema-ok"
                 { nativeBuildInputs = [ pkgs.check-jsonschema ]; }
                 ''
-                  check-jsonschema --schemafile ${./crates/sismatic-core/schemas/inventory.v2.schema.json} \
-                    ${./crates/sismatic-core/tests/fixtures/demo_inventory.yaml} \
-                    ${./crates/sismatic-server/inventory.yaml} \
-                    ${./crates/sismatic-server/container_inventory.yaml} \
-                    ${./crates/sismatic-server/tests/fixtures/inventory.toml} \
-                    ${./crates/sismatic-python-sdk/docs/examples/inventory.yaml} \
-                    ${./crates/sismatic-python-sdk/docs/examples/inventory.toml}
+                  # The schema is 2020-12 but promises to mean the same to a
+                  # draft-07 validator (yaml-language-server is one), so every
+                  # case runs under both: once as published, once relabeled.
+                  v2=${./crates/sismatic-core/schemas/inventory.v2.schema.json}
+                  sed 's#https://json-schema.org/draft/2020-12/schema#http://json-schema.org/draft-07/schema\##' \
+                    "$v2" > draft07.json
+                  grep -q draft-07 draft07.json
+
+                  for schema in "$v2" draft07.json; do
+                    check-jsonschema --schemafile "$schema" \
+                      ${./crates/sismatic-core/tests/fixtures/demo_inventory.yaml} \
+                      ${./crates/sismatic-server/inventory.yaml} \
+                      ${./crates/sismatic-server/container_inventory.yaml} \
+                      ${./crates/sismatic-server/tests/fixtures/inventory.toml} \
+                      ${./crates/sismatic-python-sdk/docs/examples/inventory.yaml} \
+                      ${./crates/sismatic-python-sdk/docs/examples/inventory.toml}
+                  done
+
+                  # And each refuses what the loader refuses.
+                  mkdir bad
+                  printf 'sismatic:\n  devices: []\n' > bad/no-version.yaml
+                  printf 'sismatic:\n  schema_version: 3\n' > bad/wrong-version.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  device_list: []\n' > bad/unknown-key.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  devices:\n    - { id: a, hostname: h }\n' > bad/device-typo.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  defaults: { port: 70000 }\n' > bad/port-range.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  groups:\n    - { id: g, devices: [] }\n' > bad/empty-group.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  groups:\n    - { id: g, devices: [a], barrier: failed }\n' > bad/barrier.yaml
+                  printf 'devices:\n  - { id: a, host: h }\n' > bad/pre-v2.yaml
+                  for schema in "$v2" draft07.json; do
+                    for case in bad/*.yaml; do
+                      if check-jsonschema --schemafile "$schema" "$case" > /dev/null; then
+                        echo "$schema accepts $case, which the loader refuses" >&2
+                        exit 1
+                      fi
+                    done
+                  done
                   touch $out
                 '';
 

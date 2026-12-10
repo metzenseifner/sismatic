@@ -25,7 +25,7 @@ use pyo3::types::PyDict;
 use pythonize::depythonize;
 use tokio::runtime::Runtime;
 
-use sismatic_core::devices::config::{InventoryDocument, Resolved, resolve_config};
+use sismatic_core::devices::config::{InventorySource, Resolved, read_section, resolve_config};
 use sismatic_core::devices::registry::{Registry, Target};
 use sismatic_core::devices::sis_keepalive::SisKeepalive;
 use sismatic_core::devices::transport::ssh::RusshConnector;
@@ -34,6 +34,19 @@ use sismatic_core::protocol::instructions::Instruction;
 use sismatic_core::protocol::instructions::commands::Command;
 use sismatic_core::protocol::instructions::query::Query;
 use sismatic_core::protocol::instructions::register::Register;
+
+/// An inventory handed over as a Python object, deserialized as often as
+/// `read_section` needs: once for its section's `schema_version`, once more
+/// with the layout that version names.
+struct PyInventory<'a, 'py>(&'a Bound<'py, PyAny>);
+
+impl InventorySource for PyInventory<'_, '_> {
+    type Error = pythonize::PythonizeError;
+
+    fn deserialize<T: serde::de::DeserializeOwned>(&self) -> Result<T, Self::Error> {
+        depythonize(self.0)
+    }
+}
 
 /// A pool of Extron devices, addressable from Python by id.
 ///
@@ -155,15 +168,15 @@ impl Sismatic {
     /// `devices` and `groups`; any other top-level key is another consumer's and
     /// is ignored. Parse the bytes with any library you like (INI, XML, a
     /// database row, environment variables) and hand the resulting `dict` here;
-    /// it is deserialized into the core's `InventoryDocument` and its section
-    /// resolved through the same format-agnostic `resolve_config` every file
-    /// loader ends in. Connection behavior matches [`from_file`](Self::from_file).
+    /// its section is read with the same `read_section` every file loader
+    /// uses, in whichever layout its `schema_version` names, and resolved
+    /// through the same format-agnostic `resolve_config`. Connection behavior
+    /// matches [`from_file`](Self::from_file).
     #[staticmethod]
     fn from_config(py: Python<'_>, config: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
-        let document: InventoryDocument =
-            depythonize(config).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let resolved =
-            resolve_config(document.sismatic).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let raw =
+            read_section(&PyInventory(config)).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let resolved = resolve_config(raw).map_err(|e| PyValueError::new_err(e.to_string()))?;
         Self::build(py, resolved)
     }
 
