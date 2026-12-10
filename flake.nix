@@ -158,6 +158,7 @@
           #   tests/fixtures/            integration test configs
           #   server_configuration.yaml  shipped config; a test checks it still loads
           #   container_*.yaml           image configs; `shipped_config_check` loads them
+          #   schemas/                   inventory JSON Schema (include_str! in devices/config.rs)
           # The http-ui frontend is excluded on purpose so UI edits cannot invalidate
           # `cargoArtifacts`; it reaches Rust only via `httpUi`. So is docs/, whose
           # TOML files (inputs of the guides' evidence) would otherwise pass
@@ -173,7 +174,8 @@
                 || (lib.hasInfix "/tests/fixtures/" path)
                 || (lib.hasSuffix "/server_configuration.yaml" path)
                 || (lib.hasSuffix "/container_configuration.yaml" path)
-                || (lib.hasSuffix "/container_devices.yaml" path)
+                || (lib.hasSuffix "/container_inventory.yaml" path)
+                || (lib.hasInfix "/schemas/" path)
               );
           };
 
@@ -414,13 +416,13 @@
           containerRef = "${containerRepo containerRegistries.${containerPrimaryRegistry}}:${version}";
 
           containerConfigFile = ./crates/sismatic-server/container_configuration.yaml;
-          containerDevicesFile = ./crates/sismatic-server/container_devices.yaml;
+          containerInventoryFile = ./crates/sismatic-server/container_inventory.yaml;
 
           # Shipped under /etc/sismatic. Committed in the crate so
           # `shipped_config_check` loads both in `cargo test`.
           containerEtc = pkgs.runCommand "sismatic-container-etc" { } ''
             install -Dm444 ${containerConfigFile} "$out/etc/sismatic/configuration.yaml"
-            install -Dm444 ${containerDevicesFile} "$out/etc/sismatic/devices.yaml"
+            install -Dm444 ${containerInventoryFile} "$out/etc/sismatic/inventory.yaml"
           '';
 
           containerImage = pkgs.dockerTools.buildLayeredImage {
@@ -539,7 +541,7 @@
                 # owns them. Mounting this ConfigMap over /etc/sismatic replaces
                 # both.
                 #
-                # devices.yaml carries credentials for any real fleet, so
+                # inventory.yaml carries credentials for any real fleet, so
                 # anything past a lab belongs in a Secret with the same two keys
                 # and a `secret:` volume in place of the `configMap:` one below.
                 apiVersion: v1
@@ -553,9 +555,9 @@
                 EOF
                   sed 's/^/    /' ${containerConfigFile}
                   cat <<'EOF'
-                  devices.yaml: |
+                  inventory.yaml: |
                 EOF
-                  sed 's/^/    /' ${containerDevicesFile}
+                  sed 's/^/    /' ${containerInventoryFile}
                 } > "$out/configmap.yaml"
 
                 # All commented out: a set variable would override configuration.yaml.
@@ -1689,6 +1691,24 @@
                 offending manifest is the latest `v*` tag.
               '';
               pkgs.runCommand "internal-dep-versions-ok" { } "touch $out";
+
+            # Every inventory the repository ships validates against the published
+            # schema, checked by a validator that is not ours. The Rust tests hold
+            # the schema's key sets to the serde types; this holds the files to
+            # the schema, so a shipped example cannot drift from either.
+            inventory-schema =
+              pkgs.runCommand "inventory-schema-ok"
+                { nativeBuildInputs = [ pkgs.check-jsonschema ]; }
+                ''
+                  check-jsonschema --schemafile ${./crates/sismatic-core/schemas/inventory.v2.schema.json} \
+                    ${./crates/sismatic-core/tests/fixtures/demo_inventory.yaml} \
+                    ${./crates/sismatic-server/inventory.yaml} \
+                    ${./crates/sismatic-server/container_inventory.yaml} \
+                    ${./crates/sismatic-server/tests/fixtures/inventory.toml} \
+                    ${./crates/sismatic-python-sdk/docs/examples/inventory.yaml} \
+                    ${./crates/sismatic-python-sdk/docs/examples/inventory.toml}
+                  touch $out
+                '';
 
             # The workspace's architecture, declared in Cargo.toml under
             # [workspace.metadata.architecture]: which kind of crate may depend on

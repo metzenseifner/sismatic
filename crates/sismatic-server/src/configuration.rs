@@ -24,7 +24,7 @@ use crate::schema;
 use crate::units;
 
 /// Default devices config path relative to the configuration file.
-const DEFAULT_DEVICES_CONFIG_PATH: &str = "devices.toml";
+const DEFAULT_DEVICES_CONFIG_PATH: &str = "inventory.toml";
 const DEFAULT_INTERVAL_SECS: u64 = 30;
 const DEFAULT_FIELDS: &[&str] = &["*"];
 /// The `sync.fields` entry standing for every field core can query. Canonical
@@ -1434,7 +1434,7 @@ mod tests {
     #[test]
     fn devices_path_falls_back_to_the_built_in_default() {
         let cfg = resolve("", "{}");
-        assert_eq!(cfg.inventory.config_path, PathBuf::from("devices.toml"));
+        assert_eq!(cfg.inventory.config_path, PathBuf::from("inventory.toml"));
     }
 
     /// The key moved under `inventory` and lost its `[defaults]` fallback, and
@@ -1458,10 +1458,13 @@ mod tests {
 
     #[test]
     fn relative_devices_path_is_anchored_to_the_config_file_directory() {
-        let cfg = resolve("/etc/sismatic", "inventory:\n  config_path: devices.toml\n");
+        let cfg = resolve(
+            "/etc/sismatic",
+            "inventory:\n  config_path: inventory.toml\n",
+        );
         assert_eq!(
             cfg.inventory.config_path,
-            PathBuf::from("/etc/sismatic/devices.toml")
+            PathBuf::from("/etc/sismatic/inventory.toml")
         );
     }
 
@@ -1469,11 +1472,11 @@ mod tests {
     fn absolute_devices_path_ignores_the_config_file_directory() {
         let cfg = resolve(
             "/etc/sismatic",
-            "inventory:\n  config_path: /srv/devices.toml\n",
+            "inventory:\n  config_path: /srv/inventory.toml\n",
         );
         assert_eq!(
             cfg.inventory.config_path,
-            PathBuf::from("/srv/devices.toml")
+            PathBuf::from("/srv/inventory.toml")
         );
     }
 
@@ -1483,11 +1486,11 @@ mod tests {
     fn the_runtime_config_path_is_anchored_the_same_way() {
         let cfg = resolve(
             "/etc/sismatic",
-            "inventory:\n  runtime_config_path: devices.state.toml\n",
+            "inventory:\n  runtime_config_path: inventory.state.toml\n",
         );
         assert_eq!(
             cfg.inventory.runtime_config_path,
-            Some(PathBuf::from("/etc/sismatic/devices.state.toml"))
+            Some(PathBuf::from("/etc/sismatic/inventory.state.toml"))
         );
     }
 
@@ -2153,17 +2156,20 @@ mod tests {
         // A document travels with the deployment, so its path anchors to the
         // config's directory; a flag travels with the operator, so its path is
         // theirs to resolve against the working directory they typed it in.
-        let resolved = resolve("/etc/sismatic", "inventory:\n  config_path: devices.toml\n");
+        let resolved = resolve(
+            "/etc/sismatic",
+            "inventory:\n  config_path: inventory.toml\n",
+        );
         assert_eq!(
             resolved.inventory.config_path,
-            PathBuf::from("/etc/sismatic/devices.toml")
+            PathBuf::from("/etc/sismatic/inventory.toml")
         );
 
         let cfg = resolved.with_overrides(Overrides {
-            inventory_config_path: Some(PathBuf::from("devices.toml")),
+            inventory_config_path: Some(PathBuf::from("inventory.toml")),
             ..Overrides::default()
         });
-        assert_eq!(cfg.inventory.config_path, PathBuf::from("devices.toml"));
+        assert_eq!(cfg.inventory.config_path, PathBuf::from("inventory.toml"));
     }
 
     #[test]
@@ -2259,11 +2265,11 @@ mod tests {
         let cfg = resolve_env(
             "/etc/sismatic",
             "{}",
-            &[("SISMATIC_SERVER__INVENTORY__CONFIG_PATH", "devices.toml")],
+            &[("SISMATIC_SERVER__INVENTORY__CONFIG_PATH", "inventory.toml")],
         );
         assert_eq!(
             cfg.inventory.config_path,
-            PathBuf::from("/etc/sismatic/devices.toml")
+            PathBuf::from("/etc/sismatic/inventory.toml")
         );
     }
 
@@ -2457,7 +2463,7 @@ mod tests {
 
     #[test]
     fn a_misspelled_field_is_rejected_rather_than_ignored() {
-        let err = try_raw("devices_config_pth: devices.toml\n", &[]).unwrap_err();
+        let err = try_raw("devices_config_pth: inventory.toml\n", &[]).unwrap_err();
         assert!(
             err.to_string().contains("devices_config_pth"),
             "expected the unknown key in the error, got: {err}"
@@ -2832,7 +2838,7 @@ mod tests {
         assert_eq!(doc.store.cleanup_interval, "5m");
         assert_eq!(doc.store.max_memory, "256MiB");
         assert_eq!(doc.intent_relay.poll_ms, 250);
-        assert_eq!(doc.inventory.config_path, "/etc/sismatic/devices.toml");
+        assert_eq!(doc.inventory.config_path, "/etc/sismatic/inventory.toml");
     }
 
     #[test]
@@ -2951,7 +2957,7 @@ mod shipped_config_check {
         // same file outside one.
         assert_eq!(
             cfg.inventory.config_path,
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("devices.yaml")
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("inventory.yaml")
         );
 
         // Unset, and load-bearing: see the note in the file. A pod that
@@ -2995,9 +3001,9 @@ mod shipped_config_check {
     fn the_container_device_set_parses() {
         let devices = sismatic_core::devices::config::load_raw(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/container_devices.yaml"
+            "/container_inventory.yaml"
         ))
-        .expect("the shipped container_devices.yaml must load");
+        .expect("the shipped container_inventory.yaml must load");
 
         assert!(devices.devices.is_empty(), "the image ships an empty fleet");
         assert!(devices.groups.is_empty());

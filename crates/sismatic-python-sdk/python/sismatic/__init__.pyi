@@ -171,7 +171,7 @@ class Sis:
 
     @staticmethod
     def from_config(config: dict) -> "Sis":
-        """Build a session from a pre-parsed mapping (defaults table + device list), opening no connections yet."""
+        """Build a session from a pre-parsed inventory mapping (a `sismatic` section with `schema_version` 2), opening no connections yet."""
         ...
 
     def ids(self) -> list[str]:

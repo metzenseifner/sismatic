@@ -1,21 +1,21 @@
-//! A whole simulated building from one `devices.yaml`: every device the file
+//! A whole simulated building from one `inventory.yaml`: every device the file
 //! names, served at once, in one process.
 //!
 //! ```text
 //! # exactly what the file says, which only works where those addresses are local
-//! simulated-fleet devices.yaml
+//! simulated-fleet inventory.yaml
 //!
 //! # somebody else's fleet, on this laptop
-//! simulated-fleet devices.yaml --host 127.0.0.1 --port-base 2301
+//! simulated-fleet inventory.yaml --host 127.0.0.1 --port-base 2301
 //!
 //! # ...with the kernel choosing every port, so nothing can collide
-//! simulated-fleet devices.yaml --host 127.0.0.1 --port-base 0
+//! simulated-fleet inventory.yaml --host 127.0.0.1 --port-base 0
 //!
 //! # what it would do, without binding anything
-//! simulated-fleet devices.yaml --host 127.0.0.1 --port-base 2301 --dry-run --json
+//! simulated-fleet inventory.yaml --host 127.0.0.1 --port-base 2301 --dry-run --json
 //!
 //! # a fleet of base units: no Dual Mode, no Confidence stream
-//! simulated-fleet devices.yaml --licensed-streams 1
+//! simulated-fleet inventory.yaml --licensed-streams 1
 //! ```
 //!
 //! # The input is not re-parsed
@@ -73,10 +73,11 @@ const BUILT_IN_DEVICE: &str = include_str!("../../tests/fixtures/device.yaml");
 #[derive(Parser, Debug)]
 #[command(
     name = "simulated-fleet",
-    about = "Serve a simulated Extron SMP for every device in a devices.yaml",
-    after_help = "Two schemas share the name `device(s).yaml`, and this takes both:\n\
-                  \x20 the POSITIONAL argument is a devices file — the inventory, listing \
-                  which recorders exist (`devices:`, each with an `id` and a `host`).\n\
+    about = "Serve a simulated Extron SMP for every device in an inventory.yaml",
+    after_help = "This takes two kinds of YAML file, easy to confuse:\n\
+                  \x20 the POSITIONAL argument is an inventory file, listing \
+                  which recorders exist (a `sismatic:` section with \
+                  `schema_version: 2` and `devices`, each with an `id` and a `host`).\n\
                   \x20 --device-config is a device template — one SMP's field table \
                   (`fields:`, plus its licence block).\n\n\
                   Without --host and --port-base the fleet is bound exactly as the \
@@ -84,12 +85,12 @@ const BUILT_IN_DEVICE: &str = include_str!("../../tests/fixtures/device.yaml");
                   Use --dry-run to see the placement before binding it."
 )]
 struct Args {
-    /// The devices file to simulate (`.yaml`, `.yml` or `.toml`).
+    /// The inventory file to simulate (`.yaml`, `.yml` or `.toml`).
     config: PathBuf,
 
     /// Bind every unit on this address instead of the one the file gives it.
     ///
-    /// A devices file names the real recorders' addresses, so `--host
+    /// An inventory names the real recorders' addresses, so `--host
     /// 127.0.0.1` is what makes somebody else's fleet servable here.
     #[arg(long, value_name = "ADDR")]
     host: Option<String>,
@@ -121,7 +122,7 @@ struct Args {
     /// Streams every unit is licensed for: `1` for base units, `1,2` with Dual
     /// Mode, `all`, or `none`.
     ///
-    /// Fleet-wide, because a devices file has no notion of a stream licence —
+    /// Fleet-wide, because an inventory has no notion of a stream licence —
     /// it describes what the server may ask, not what the hardware has. Per-
     /// unit refusals still come from each device's own `disabled_fields`.
     #[arg(long, value_name = "LIST", value_parser = parse_streams)]
@@ -137,7 +138,7 @@ struct Args {
 
     /// Print each unit's password. Masked by default.
     ///
-    /// The input is a real devices file, so its credentials are real: a report
+    /// The input is a real inventory, so its credentials are real: a report
     /// that printed them unasked would put them in terminal scrollback, CI
     /// logs and screenshots for everyone who ever runs this. Usernames are not
     /// masked — they are not secrets, and they are needed to read the report.
@@ -269,7 +270,7 @@ enum Secrets {
 /// `password` is `None` when masked rather than the key being dropped, so the
 /// JSON shape does not change with the flag — but it is `null` and not a
 /// plausible-looking placeholder, because a consumer that piped `[REDACTED]`
-/// into a generated devices file would get a fleet nothing can log in to.
+/// into a generated inventory would get a fleet nothing can log in to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct UnitView {
     id: String,
@@ -373,7 +374,7 @@ fn collisions(plan: &[Unit]) -> Vec<(Where, Vec<String>)> {
 /// Each field here is a deliberate decision about what beats what:
 ///
 /// * **Credentials always win.** The server has to be able to log in with what
-///   its own devices file says, so a template's credentials are overridden
+///   its own inventory says, so a template's credentials are overridden
 ///   rather than consulted. A template is about what a recorder *answers*.
 /// * **A non-empty `disabled_fields` replaces the template's refusal set**,
 ///   rather than merging with it. Every other override in [`Overrides`]
@@ -427,13 +428,13 @@ fn top_level_keys(text: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Whether a document that would not parse as a devices file is in fact a
+/// Whether a document that would not parse as an inventory is in fact a
 /// *device template* — the other YAML in this crate, and the easy mistake.
 ///
 /// Both files are called `device(s).yaml` and both live here, so the confusion
 /// is the repository's fault rather than the reader's: one lists which
 /// recorders exist, the other is one recorder's field table. These four keys
-/// appear at the top level of a template and nowhere in a devices file at any
+/// appear at the top level of a template and nowhere in an inventory at any
 /// depth, so finding one is conclusive rather than suggestive.
 fn looks_like_a_device_template(text: &str) -> bool {
     const ONLY_IN_A_TEMPLATE: [&str; 4] = [
@@ -483,7 +484,10 @@ fn template_warning(label: &str, issues: &[Issue]) -> Option<String> {
 /// The mirror of [`looks_like_a_device_template`]: whether a document handed to
 /// `--device-config` is in fact the fleet inventory.
 fn looks_like_a_devices_file(text: &str) -> bool {
-    const ONLY_IN_AN_INVENTORY: [&str; 4] = ["devices", "device", "groups", "group"];
+    // The one key sismatic owns at the top of a shared inventory. Everything
+    // else of sismatic's lives under it, and any other top-level key may be
+    // another consumer's, so says nothing about the file's kind.
+    const ONLY_IN_AN_INVENTORY: [&str; 1] = ["sismatic"];
     let keys = top_level_keys(text);
     ONLY_IN_AN_INVENTORY.iter().any(|key| keys.contains(key))
 }
@@ -557,7 +561,7 @@ struct Report {
 }
 
 /// A device group, as the document describes it. Carried because a group is
-/// part of what a devices file says and a reader comparing this report against
+/// part of what an inventory says and a reader comparing this report against
 /// their server config will look for it — nothing here is simulated, since a
 /// group is a name the server keeps over devices rather than anything the
 /// hardware knows about.
@@ -569,7 +573,7 @@ struct Group {
     barrier_timeout_secs: u64,
 }
 
-/// Spell a barrier policy the way a devices file spells it.
+/// Spell a barrier policy the way an inventory spells it.
 ///
 /// An explicit match rather than a lower-cased `Debug`, which renders
 /// `FailBatch` as `failbatch` — a word that appears in no config file and that
@@ -751,7 +755,7 @@ async fn bind_unit(built: &Built, reply: ReplyStream) -> Result<SimulatedDevice,
         .map_err(|e| {
             format!(
                 "{}: cannot bind {}: {e}\n  \
-             a devices file names the real recorders' addresses — \
+             an inventory names the real recorders' addresses — \
              pass --host 127.0.0.1 (and --port-base) to serve this fleet locally",
                 unit.id, unit.listening
             )
@@ -779,14 +783,14 @@ fn read_document(path: &Path) -> Result<Resolved, String> {
         }
         format!(
             "{detail}\n\n\
-             this looks like a *device template*, not a devices file — the two \
-             schemas share a name and this crate ships both.\n  \
-             a devices file lists the recorders that exist: `devices:`, each with \
-             an `id` and a `host`.\n  \
+             this looks like a *device template*, not an inventory — this crate \
+             ships both kinds of file.\n  \
+             an inventory lists the recorders that exist: a `sismatic:` section \
+             with `schema_version: 2` and `devices`, each with an `id` and a `host`.\n  \
              a device template is one SMP's field table: `fields:`, plus its \
              licence block.\n\n  \
              to serve a fleet *using* this template:\n    \
-             simulated-fleet <devices.yaml> --device-config {}",
+             simulated-fleet <inventory.yaml> --device-config {}",
             path.display()
         )
     })
@@ -986,9 +990,9 @@ fn misfiled_template(label: &str, text: &str, error: &str) -> String {
     }
     format!(
         "{detail}\n\n\
-         this looks like a devices file, not a device template — see the note \
-         on the two schemas in --help.\n  \
-         a devices file belongs in the positional argument:\n    \
+         this looks like an inventory, not a device template — see the note \
+         on the two kinds of file in --help.\n  \
+         an inventory belongs in the positional argument:\n    \
          simulated-fleet {label}"
     )
 }
@@ -998,15 +1002,17 @@ mod tests {
     use super::*;
 
     const TWO_ON_ONE_PORT: &str = "\
-defaults:
-  username: admin
-  password: extron
-  port: 22023
-devices:
-  - id: hall-a
-    host: 10.0.150.1
-  - id: hall-b
-    host: 10.0.150.2
+sismatic:
+  schema_version: 2
+  defaults:
+    username: admin
+    password: extron
+    port: 22023
+  devices:
+    - id: hall-a
+      host: 10.0.150.1
+    - id: hall-b
+      host: 10.0.150.2
 ";
 
     fn resolve(text: &str) -> Resolved {
@@ -1140,13 +1146,15 @@ devices:
     #[test]
     fn disabled_fields_become_the_simulated_units_refusals() {
         let text = "\
-defaults:
-  username: admin
-  password: extron
-devices:
-  - id: hall-a
-    host: 127.0.0.1
-    disabled_fields: [snmp_state]
+sismatic:
+  schema_version: 2
+  defaults:
+    username: admin
+    password: extron
+  devices:
+    - id: hall-a
+      host: 127.0.0.1
+      disabled_fields: [snmp_state]
 ";
         let planned = units(text, Placement::default());
         assert_eq!(
@@ -1196,7 +1204,7 @@ devices:
             },
         );
         let text = render_text(&report(
-            Path::new("devices.yaml"),
+            Path::new("inventory.yaml"),
             "<built-in>",
             ReplyStream::Stderr,
             true,
@@ -1208,7 +1216,7 @@ devices:
 
         let still = units(TWO_ON_ONE_PORT, Placement::default());
         let text = render_text(&report(
-            Path::new("devices.yaml"),
+            Path::new("inventory.yaml"),
             "<built-in>",
             ReplyStream::Stderr,
             true,
@@ -1232,7 +1240,7 @@ devices:
             },
         );
         let value = serde_json::to_value(report(
-            Path::new("devices.yaml"),
+            Path::new("inventory.yaml"),
             "<built-in>",
             ReplyStream::Stderr,
             false,
@@ -1255,7 +1263,7 @@ devices:
     fn rendered(secrets: Secrets) -> String {
         let planned = units(TWO_ON_ONE_PORT, Placement::default());
         render_text(&report(
-            Path::new("devices.yaml"),
+            Path::new("inventory.yaml"),
             "<built-in>",
             ReplyStream::Stderr,
             true,
@@ -1288,7 +1296,7 @@ devices:
 
     /// `null`, not the key being dropped and not a placeholder: the shape does
     /// not change with the flag, and nothing that looks like a password can be
-    /// piped into a generated devices file.
+    /// piped into a generated inventory.
     #[test]
     fn the_json_report_nulls_the_password_unless_asked() {
         let planned = units(TWO_ON_ONE_PORT, Placement::default());
@@ -1345,7 +1353,7 @@ devices:
         assert_eq!(state.credentials().password, SECRET);
     }
 
-    /// The mistake this crate invites: two schemas, one name, both shipped
+    /// The mistake this crate invites: two kinds of YAML file, both shipped
     /// here. Each file must be recognised as itself and not as the other.
     #[test]
     fn the_two_schemas_are_told_apart() {
@@ -1358,7 +1366,7 @@ devices:
     }
 
     /// Column zero only. `disabled_fields` nested under a device must not be
-    /// read as a document-level key, or a devices file would be mistaken for a
+    /// read as a document-level key, or an inventory would be mistaken for a
     /// template by the one marker they nearly share.
     #[test]
     fn only_column_zero_counts_as_a_top_level_key() {
@@ -1429,16 +1437,18 @@ fields:
     }
 
     const TWO_HALLS: &str = "\
-defaults:
-  username: admin
-  password: extron
-devices:
-  - id: hall-a
-    host: 127.0.0.1
-    port: 2301
-  - id: hall-b
-    host: 127.0.0.1
-    port: 2302
+sismatic:
+  schema_version: 2
+  defaults:
+    username: admin
+    password: extron
+  devices:
+    - id: hall-a
+      host: 127.0.0.1
+      port: 2301
+    - id: hall-b
+      host: 127.0.0.1
+      port: 2302
 ";
 
     #[test]
@@ -1481,7 +1491,7 @@ devices:
     }
 
     /// Credentials are the document's either way: the server has to be able to
-    /// log in with what its own devices file says.
+    /// log in with what its own inventory says.
     #[test]
     fn the_documents_credentials_beat_a_templates() {
         let built = build_all(TWO_HALLS, &mixed(), None);
@@ -1502,7 +1512,7 @@ devices:
     fn the_report_shows_a_mixed_fleet_as_mixed() {
         let built = build_all(TWO_HALLS, &mixed(), None);
         let text = render_text(&report(
-            Path::new("devices.yaml"),
+            Path::new("inventory.yaml"),
             "<built-in>",
             ReplyStream::Stderr,
             true,

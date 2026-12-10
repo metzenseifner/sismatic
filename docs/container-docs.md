@@ -64,7 +64,7 @@ There is no base image and no Dockerfile. The content is a statically linked
 musl binary, two config files and an `/etc/passwd` — no shell, no package
 manager, no CA bundle, because nothing in the server opens an outbound TLS
 connection (devices are reached over SSH, and their host keys come from the
-devices file). A `docker exec` into the container finds nothing to run.
+inventory). A `docker exec` into the container finds nothing to run.
 
 | | |
 | --- | --- |
@@ -72,7 +72,7 @@ devices file). A `docker exec` into the container finds nothing to run.
 | User | `65532:65532`, non-root |
 | Port | `8080` |
 | Config | `/etc/sismatic/configuration.yaml`, named by `SISMATIC_SERVER__CONFIG` |
-| Fleet | `/etc/sismatic/devices.yaml`, empty as shipped |
+| Fleet | `/etc/sismatic/inventory.yaml`, empty as shipped |
 | Health | `GET /health_check` |
 | Writable paths | none required |
 
@@ -85,7 +85,7 @@ Two ways, and they compose:
 
 ```console
 $ docker run --rm -p 8080:8080 \
-    -v ./devices.yaml:/etc/sismatic/devices.yaml:ro \
+    -v ./inventory.yaml:/etc/sismatic/inventory.yaml:ro \
     @@REPO@@:@@VERSION@@
 ```
 
@@ -93,7 +93,7 @@ $ docker run --rm -p 8080:8080 \
 $ curl -X POST localhost:8080/v1/inventory/devices -H 'content-type: application/json' -d @device.json
 ```
 
-A device's username and password live in the devices document, necessarily —
+A device's username and password live in the inventory, necessarily —
 the server cannot poll a device it cannot authenticate to. In a cluster that
 makes it a Secret rather than a ConfigMap.
 

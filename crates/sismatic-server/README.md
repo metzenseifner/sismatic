@@ -13,11 +13,11 @@ cargo run -- -c configuration.yaml
 
 ### Against a simulated fleet
 
-To run a production devices file locally, serve it with `simulated-fleet` and point
+To run a production inventory locally, serve it with `simulated-fleet` and point
 the server at the simulator with the same two values:
 
 ```console
-simulated-fleet devices.yaml --host 127.0.0.1 --port-base 2401
+simulated-fleet inventory.yaml --host 127.0.0.1 --port-base 2401
 cargo run -- -c configuration.yaml --device-host 127.0.0.1 --device-port-base 2401
 ```
 

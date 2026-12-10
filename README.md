@@ -41,7 +41,7 @@ $ curl localhost:8080/v1/reads/devices/atrium-101/fields/RUNNING_STATE
 - [Configuration](#configuration)
   - [Two documents, one process](#two-documents-one-process)
   - [Server configuration](#server-configuration)
-  - [Devices configuration](#devices-configuration)
+  - [Inventory](#inventory)
   - [Environment variables](#environment-variables)
   - [Precedence](#precedence)
   - [Changing configuration while it runs](#changing-configuration-while-it-runs)
@@ -96,31 +96,39 @@ devices, and an **HTTP API** that serves what has been read.
 
 ### Quickstart
 
-**1. Describe your devices** — `devices.yaml`:
+**1. Describe your devices** — `inventory.yaml`:
 
 ```yaml
-defaults:
-  username: admin
-  password: extron
-  eager: true            # open connections up front and hold them warm
+# yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json
+sismatic:
+  schema_version: 2
+  defaults:
+    username: admin
+    password: extron
+    eager: true            # open connections up front and hold them warm
 
-devices:
-  - id: atrium-101
-    host: 10.0.0.7
-  - id: annex-far
-    host: 10.0.0.8
-    connect_secs: 10     # this one is far away; override just the timeout
+  devices:
+    - id: atrium-101
+      host: 10.0.0.7
+    - id: annex-far
+      host: 10.0.0.8
+      connect_secs: 10     # this one is far away; override just the timeout
 
-groups:
-  - id: room-5
-    devices: ["atrium-101", "annex-far"]
+  groups:
+    - id: room-5
+      devices: ["atrium-101", "annex-far"]
+
+# Other sections belong to other tools sharing this inventory; sismatic skips them.
+projectors:
+  - name: room-5-beamer
+    ip: 10.0.0.90
 ```
 
 **2. Describe the process** — `configuration.yaml`:
 
 ```yaml
 inventory:
-  config_path: devices.yaml   # relative to *this* file
+  config_path: inventory.yaml   # relative to *this* file
 
 sync:
   interval_secs: 30
@@ -153,12 +161,12 @@ IMAGE=ghcr.io/metzenseifner/sismatic:latest
 "$DOCKER" run --rm -p 127.0.0.1:8080:8080 \
   -e SISMATIC_SERVER__HTTP__HOST=0.0.0.0 \
   -v "$(pwd)/configuration.yaml:/etc/sismatic/configuration.yaml:ro,Z" \
-  -v "$(pwd)/devices.yaml:/etc/sismatic/devices.yaml:ro,Z" \
+  -v "$(pwd)/inventory.yaml:/etc/sismatic/inventory.yaml:ro,Z" \
   "$IMAGE"
 ```
 
 Because the image already reads `/etc/sismatic/configuration.yaml` and the
-referenced `inventory.config_path: devices.yaml` therein, the parameters `-c` or
+referenced `inventory.config_path: inventory.yaml` therein, the parameters `-c` or
 `-i` are optional. When binding to the loopback address `127.0.0.1`, you must
 override it as `0.0.0.0` to avoid binding to the container's own loopback
 address which a published container port cannot reach.
@@ -226,7 +234,7 @@ $ docker run --rm -p 8080:8080 docker.io/metzenseifner/sismatic:latest
 That runs with nothing mounted: The image carries an empty fleet by default, so
 the server comes up healthy on `0.0.0.0:8080` with `GET /health_check` answering
 and `GET /v1/inventory/devices` answering `[]`. Give it a real fleet by mounting
-a file over `/etc/sismatic/devices.yaml`, or by posting to `/v1/inventory`.
+a file over `/etc/sismatic/inventory.yaml`, or by posting to `/v1/inventory`.
 
 There is no base image and no Dockerfile. The content is the same statically
 linked musl binary as the one within the tarball. The only additional files are
@@ -234,7 +242,7 @@ two config files and an `/etc/passwd` — no shell, no package manager, no CA
 bundle. It runs as uid `65532` and needs no writable filesystem.
 
 It is possible to configure the server with environment variables and only mount
-the inventory of devices file. Easily list supported environment variable with
+the inventory file. Easily list supported environment variable with
 `docker run --rm ghcr.io/metzenseifner/sismatic:latest --env-schema` (`sismatic-server --env-schema`).
 
 
@@ -242,7 +250,7 @@ the inventory of devices file. Easily list supported environment variable with
 $ docker run --rm -p 8080:8080 \
     -e SISMATIC_SERVER__STORE__RETAIN=7d \
     -e SISMATIC_SERVER__SYNC__INTERVAL_SECS=60 \
-    -v ./devices.yaml:/etc/sismatic/devices.yaml:ro \
+    -v ./inventory.yaml:/etc/sismatic/inventory.yaml:ro \
     ghcr.io/metzenseifner/sismatic:latest
 ```
 
@@ -256,7 +264,7 @@ files travel together and no `-c` or `-i` is needed:
 ```text
 my-sismatic/
 ├── configuration.yaml
-└── devices.yaml
+└── inventory.yaml
 ```
 
 ```yaml
@@ -265,7 +273,7 @@ http:
   host: 0.0.0.0      # required in a container; see below
   port: 8080
 inventory:
-  config_path: devices.yaml
+  config_path: inventory.yaml
 sync:
   interval_secs: 300
   fields: ["*"]
@@ -314,8 +322,8 @@ resolve from the read-only path, `/etc/sismatic`.
 ```yaml
 # my-sismatic/configuration.yaml
 inventory:
-  config_path: devices.yaml
-  runtime_config_path: /var/lib/sismatic/devices.state.yaml
+  config_path: inventory.yaml
+  runtime_config_path: /var/lib/sismatic/inventory.state.yaml
 ```
 
 The server runs as uid `65532`, and the image's `/var/lib/sismatic` is owned by
@@ -392,18 +400,18 @@ An `abi3` wheel covering CPython 3.9+ — see [Other ways to drive it](#other-wa
 | Document                      | Names it                    | Default               | Describes                                                     |
 | ----------------------------- | --------------------------- | --------------------- | ------------------------------------------------------------- |
 | **Server configuration**      | `-c` / `SISMATIC_SERVER__CONFIG` | `configuration.yaml` | The process: what to poll, what to keep, where to listen      |
-| **Devices configuration**     | `inventory.config_path`     | `devices.toml`        | The fleet: hosts, credentials, timeouts, groups               |
+| **Inventory**                 | `inventory.config_path`     | `inventory.toml`        | The fleet (`sismatic` section): hosts, credentials, timeouts, groups |
 
-They are deliberately separate. The devices document is passed to `sismatic-core`
+They are deliberately separate. The inventory is passed to `sismatic-core`
 as-is and could be shared with another process (the CLI and the Python SDK read
 exactly this file); the server document is about one running server.
 
 **Both documents can be written in YAML or TOML**, and the format is inferred from
 the file extension — so `configuration.yaml` and `configuration.toml` are equally
-valid, as are `devices.yaml` and `devices.toml`. Mixing is fine: a YAML server
-config may name a TOML devices file. The server configuration additionally accepts
-JSON; the devices document, as the server reads it, is YAML or TOML only (a
-`devices.json` is refused with `unsupported config file extension`, though the CLI
+valid, as are `inventory.yaml` and `inventory.toml`. Mixing is fine: a YAML server
+config may name a TOML inventory. The server configuration additionally accepts
+JSON; the inventory, as the server reads it, is YAML or TOML only (a
+`inventory.json` is refused with `unsupported config file extension`, though the CLI
 and the Python SDK do accept it).
 
 A relative `inventory.config_path` is resolved against the **server config file's
@@ -421,8 +429,8 @@ startup error naming the key, never a setting that silently did nothing.
 
 ```yaml
 inventory:
-  config_path: devices.yaml
-  # runtime_config_path: devices.state.yaml
+  config_path: inventory.yaml
+  # runtime_config_path: inventory.state.yaml
 
 intent_relay:
   poll_ms: 250
@@ -453,8 +461,8 @@ http:
 
 ```toml
 [inventory]
-config_path = "devices.toml"
-# runtime_config_path = "devices.state.toml"
+config_path = "inventory.toml"
+# runtime_config_path = "inventory.state.toml"
 
 [intent_relay]
 poll_ms = 250
@@ -482,7 +490,7 @@ port = 9000
 </td></tr>
 </table>
 
-Those are the same settings in each format, each naming the devices file in its own.
+Those are the same settings in each format, each naming the inventory in its own.
 One YAML-only wrinkle is worth knowing: a bare `*` opens an alias in YAML, so the
 wildcard **must be quoted** there. In TOML it is an ordinary string either way.
 
@@ -490,12 +498,12 @@ wildcard **must be quoted** there. In TOML it is an ordinary string either way.
 
 | Key                   | Default        | Meaning                                                                 |
 | --------------------- | -------------- | ----------------------------------------------------------------------- |
-| `config_path`         | `devices.toml` | The devices document, relative to this file's directory.                |
-| `runtime_config_path` | *unset*        | Where fleet edits made over the API are persisted. Unset means nothing is persisted, so the devices file stays unambiguously authoritative and a restart returns to exactly what it says. |
+| `config_path`         | `inventory.toml` | The inventory, relative to this file's directory.                |
+| `runtime_config_path` | *unset*        | Where fleet edits made over the API are persisted. Unset means nothing is persisted, so the inventory stays unambiguously authoritative and a restart returns to exactly what it says. |
 
 Set `runtime_config_path` only if you want a fleet edited through the API to
 survive a restart, and know what that buys: the state file then **wins at startup**,
-so an edit to `devices.yaml` has no effect until a reset adopts it (the server warns
+so an edit to `inventory.yaml` has no effect until a reset adopts it (the server warns
 on every startup that loads from it, naming both paths), and it necessarily carries
 device credentials, since it exists to be loadable.
 
@@ -575,58 +583,94 @@ defaults:
   port: 9000
 ```
 
-### Devices configuration
+### Inventory
 
-The fleet: an optional `defaults` table, the devices, and any groups over them.
-Each device inherits every default it does not set itself, so a nearby device can
-be three lines while a far one overrides only the timeouts it needs.
+The fleet lives in an *inventory*: one file a site can share between every tool
+that needs to know what equipment exists. Each tool owns one top-level section.
+Sismatic's is `sismatic`, and sismatic reads nothing else: any other top-level
+section (projectors, cameras, anything without SIS) is skipped unread, so its
+contents cannot fail sismatic's load. Inside its own section sismatic is strict,
+and an unknown key there is an error.
 
-Both spellings of the collection keys are accepted in either format — `devices` /
-`device` and `groups` / `group` — so TOML's array-of-tables idiom (`[[device]]`) and
-YAML's list idiom (`devices:`) each read naturally.
+The section declares its own version, `schema_version: 2`, inside `sismatic:`.
+The version belongs to the section, not the file: each tool sharing the
+inventory versions its own section, so one tool's layout change never touches
+another's. A file without a `sismatic` section or a section without
+`schema_version`, including any devices file written before 2.0 with
+`defaults`, `devices` and `groups` at the top level, is refused with directions
+for migrating it. To migrate, move those three keys under `sismatic:` and add
+`schema_version: 2` beside them. In TOML, that means a `[sismatic]` table with
+`schema_version = 2`, then `[sismatic.defaults]`, `[[sismatic.devices]]` and
+`[[sismatic.groups]]`.
+The singular `device` and `group` spellings are no longer accepted.
+
+The section holds an optional `defaults` table, the devices, and any groups over
+them. Each device inherits every default it does not set itself, so a nearby
+device can be three lines while a far one overrides only the timeouts it needs.
+
+#### Schema
+
+[`inventory.v2.schema.json`](crates/sismatic-core/schemas/inventory.v2.schema.json)
+is a JSON Schema for the document. It covers the `sismatic` section, its
+`schema_version` included, and leaves every other section open. Point an editor at it for
+completion and validation:
+
+- YAML (yaml-language-server): `# yaml-language-server: $schema=<url>` on the first line
+- TOML (Taplo, Even Better TOML): `#:schema <url>` on the first line
+- JSON: a top-level `"$schema": "<url>"` key, which sismatic skips like any other section
+
+with `<url>` being `https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json`.
+The version is in the file name, so a later layout gets a new file and an
+inventory pinned to v2 keeps validating. `GET /v1/inventory/config/export` writes this
+reference into every export.
 
 <table>
-<tr><th>YAML — <code>devices.yaml</code></th><th>TOML — <code>devices.toml</code></th></tr>
+<tr><th>YAML — <code>inventory.yaml</code></th><th>TOML — <code>inventory.toml</code></th></tr>
 <tr valign="top"><td>
 
 ```yaml
-defaults:
-  port: 22023
-  username: admin
-  password: extron
-  connect_secs: 5
-  exchange_secs: 3
-  eager: true
-  sis_keepalive_secs: 120
-  eager_retry_secs: 30
-  cold_backoff_secs: 30
-  auto_disable_after: 2
-  self_heal_secs: 0
+sismatic:
+  schema_version: 2
+  defaults:
+    port: 22023
+    username: admin
+    password: extron
+    connect_secs: 5
+    exchange_secs: 3
+    eager: true
+    sis_keepalive_secs: 120
+    eager_retry_secs: 30
+    cold_backoff_secs: 30
+    auto_disable_after: 2
+    self_heal_secs: 0
 
-devices:
-  - id: atrium-101
-    host: 10.0.0.7
+  devices:
+    - id: atrium-101
+      host: 10.0.0.7
 
-  - id: annex-far
-    host: 10.9.40.12
-    connect_secs: 20
-    exchange_secs: 10
-    # unlicensed on this unit; never ask
-    disabled_fields:
-      - STREAM_2_NAME
-      - STREAM_3_NAME
+    - id: annex-far
+      host: 10.9.40.12
+      connect_secs: 20
+      exchange_secs: 10
+      # unlicensed on this unit; never ask
+      disabled_fields:
+        - STREAM_2_NAME
+        - STREAM_3_NAME
 
-groups:
-  - id: room-5
-    devices: ["atrium-101", "annex-far"]
-    barrier_timeout_secs: 15
-    barrier: fail_batch
+  groups:
+    - id: room-5
+      devices: ["atrium-101", "annex-far"]
+      barrier_timeout_secs: 15
+      barrier: fail_batch
 ```
 
 </td><td>
 
 ```toml
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
@@ -639,11 +683,11 @@ cold_backoff_secs = 30
 auto_disable_after = 2
 self_heal_secs = 0
 
-[[device]]
+[[sismatic.devices]]
 id = "atrium-101"
 host = "10.0.0.7"
 
-[[device]]
+[[sismatic.devices]]
 id = "annex-far"
 host = "10.9.40.12"
 connect_secs = 20
@@ -651,7 +695,7 @@ exchange_secs = 10
 # unlicensed on this unit; never ask
 disabled_fields = ["STREAM_2_NAME", "STREAM_3_NAME"]
 
-[[group]]
+[[sismatic.groups]]
 id = "room-5"
 devices = ["atrium-101", "annex-far"]
 barrier_timeout_secs = 15
@@ -709,7 +753,7 @@ underscore and upper-cased:
 
 ```sh
 SISMATIC_SERVER__CONFIG=/etc/sismatic/configuration.yaml   # which file to read
-SISMATIC_SERVER__INVENTORY__CONFIG_PATH=/etc/sismatic/devices.yaml
+SISMATIC_SERVER__INVENTORY__CONFIG_PATH=/etc/sismatic/inventory.yaml
 SISMATIC_SERVER__SYNC__INTERVAL_SECS=60
 SISMATIC_SERVER__SYNC__FIELDS=RUNNING_STATE,FIRMWARE        # lists are comma-separated
 SISMATIC_SERVER__STORE__RETAIN=7d
@@ -937,8 +981,11 @@ outcome:
 | `POST /v1/inventory/config/reset`                | Re-read `inventory.config_path` and adopt it wholesale      |
 
 `config/export` is how a fleet edited at runtime becomes a file you can put in
-version control: save it under the extension you asked for and the devices loader
-reads it back unchanged. Every key is written out explicitly rather than left to
+version control: save it under the extension you asked for and the inventory
+reads it back unchanged. The export is an inventory holding only the `sismatic`
+section, since sismatic never reads the other sections of the inventory it
+loaded. Do not save it over a shared inventory; paste its `sismatic` section
+into that file instead. Every key is written out explicitly rather than left to
 inherit, because a device exported with blank keys would re-resolve against whatever
 `defaults` the importing file happens to carry — a different device, silently.
 
@@ -1087,16 +1134,16 @@ quiet look like one that never reported.
 ## Other ways to drive it
 
 The server is the main use case, but the same core is reachable two other ways. Both
-read the **same devices document** described above.
+read the **same inventory** described above.
 
 ### CLI
 
 ```console
-$ sismatic --config devices.yaml ids
-$ sismatic --config devices.yaml groups
-$ sismatic --config devices.yaml query atrium-101 firmware
-$ sismatic --config devices.yaml command room-5 start
-$ sismatic --config devices.yaml register atrium-101 title "Week 4 — Lecture"
+$ sismatic --config inventory.yaml ids
+$ sismatic --config inventory.yaml groups
+$ sismatic --config inventory.yaml query atrium-101 firmware
+$ sismatic --config inventory.yaml command room-5 start
+$ sismatic --config inventory.yaml register atrium-101 title "Week 4 — Lecture"
 ```
 
 Run it from the flake with `nix run . -- --help`.
@@ -1110,7 +1157,7 @@ $ pip install sismatic
 ```py
 from sismatic import Sis
 
-with Sis.from_file("devices.yaml") as sis:
+with Sis.from_file("inventory.yaml") as sis:
     sis.register("atrium-101", "title", "Week 4 — Lecture")
     sis.command("room-5", "start")   # -> {'atrium-101': 'RcdrY1', 'annex-far': 'RcdrY1'}
 # every SSH connection is closed on exit
@@ -1324,12 +1371,12 @@ rendered table to the client's own parser, like every other field.
 
 #### A fleet of them
 
-`simulated-fleet` takes the same `devices.yaml` the server does and serves a
+`simulated-fleet` takes the same `inventory.yaml` the server does and serves a
 simulated SMP for every device in it, from one process:
 
 ```console
 $ cargo run -p sismatic-core --features simulator --bin simulated-fleet -- \
-    devices.yaml --host 127.0.0.1 --port-base 2401
+    inventory.yaml --host 127.0.0.1 --port-base 2401
 ```
 
 The file is read by `devices::config::load` — the same function the server's
@@ -1339,8 +1386,8 @@ production, because they are. A device's `disabled_fields` becomes that unit's
 refusal set, so the document's claim about a recorder is the simulated recorder's
 behaviour rather than a note beside it. `--port-base 0` lets the kernel pick every
 port; `--dry-run --json` prints the placement without binding it, which is enough
-to generate the devices file that points a server at the simulated fleet. The
-input is a real devices file, so passwords are masked in the report unless
+to generate the inventory that points a server at the simulated fleet. The
+input is a real inventory, so passwords are masked in the report unless
 `--show-credentials` is given.
 
 `--device-config-for ID=FILE` gives one device its own template, so a single fleet
@@ -1348,7 +1395,7 @@ can carry several configurations at once — a base unit beside fully-loaded one
 older firmware in one wing, a room whose alarms are already firing:
 
 ```console
-$ simulated-fleet devices.yaml --port-base 2701 --device-config-for annex-7=./base-unit.yaml
+$ simulated-fleet inventory.yaml --port-base 2701 --device-config-for annex-7=./base-unit.yaml
 ```
 
 With the server pointed at such a fleet, everything above the transport is the

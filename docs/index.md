@@ -12,7 +12,7 @@ pip install sismatic
 ```py
 from sismatic import Sis
 
-with Sis.from_file("devices.toml") as sis:
+with Sis.from_file("inventory.toml") as sis:
     sis.register("atrium-101", "title", "Week 4 — Lecture")
     sis.command("atrium-101", "start")
 ```

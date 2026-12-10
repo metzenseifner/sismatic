@@ -202,7 +202,7 @@ pub fn settings() -> ConfigDocument {
             port: 8080,
         },
         inventory: InventorySettings {
-            config_path: "/etc/sismatic/devices.toml".to_owned(),
+            config_path: "/etc/sismatic/inventory.toml".to_owned(),
             // Unset, which is the default and the shape most deployments run:
             // the devices file is authoritative and nothing is persisted.
             runtime_config_path: None,

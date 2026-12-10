@@ -4,7 +4,7 @@ from sismatic import Sis
 import logging
 logging.basicConfig(level=logging.DEBUG)
 
-sis = Sis.from_toml('devices.toml')
+sis = Sis.from_toml('inventory.toml')
 for id in sis.ids():
     print(sis.query(id, "running_state"))
     print(sis.query(id, "unit_name"))

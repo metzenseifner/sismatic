@@ -74,7 +74,7 @@
 //! devices file can be run against a simulated fleet on one machine:
 //!
 //! ```text
-//! simulated-fleet devices.yaml --host 127.0.0.1 --port-base 2301
+//! simulated-fleet inventory.yaml --host 127.0.0.1 --port-base 2301
 //! sismatic-server --device-host 127.0.0.1 --device-port-base 2301
 //! ```
 //!

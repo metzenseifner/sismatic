@@ -1,6 +1,6 @@
 //! The blocking Python facade.
 //!
-//! Python callers see one class, [`Sismatic`], built from a `devices.toml`. It owns a
+//! Python callers see one class, [`Sismatic`], built from an `inventory.toml`. It owns a
 //! tokio runtime and the device [`Registry`] (over the real SSH connector), and
 //! exposes plain blocking methods: name an instruction as a string, name the
 //! target device, get a native Python value back. The async machinery and the
@@ -25,7 +25,7 @@ use pyo3::types::PyDict;
 use pythonize::depythonize;
 use tokio::runtime::Runtime;
 
-use sismatic_core::devices::config::{RawConfig, Resolved, resolve_config};
+use sismatic_core::devices::config::{InventoryDocument, Resolved, resolve_config};
 use sismatic_core::devices::registry::{Registry, Target};
 use sismatic_core::devices::sis_keepalive::SisKeepalive;
 use sismatic_core::devices::transport::ssh::RusshConnector;
@@ -150,18 +150,20 @@ impl Sismatic {
         Self::build(py, resolved)
     }
 
-    /// Build a session from an already-parsed mapping shaped like the config
-    /// file — a `defaults` table plus a `device` list. Parse the bytes with any
-    /// library you like (INI, XML, a database row, environment variables) and
-    /// hand the resulting `dict` here; it is deserialized into the core's
-    /// `RawConfig` and resolved through the same format-agnostic `resolve_config`
-    /// every file loader ends in. Connection behavior matches
-    /// [`from_file`](Self::from_file).
+    /// Build a session from an already-parsed mapping shaped like an inventory
+    /// file — a `sismatic` section holding `schema_version: 2`, `defaults`,
+    /// `devices` and `groups`; any other top-level key is another consumer's and
+    /// is ignored. Parse the bytes with any library you like (INI, XML, a
+    /// database row, environment variables) and hand the resulting `dict` here;
+    /// it is deserialized into the core's `InventoryDocument` and its section
+    /// resolved through the same format-agnostic `resolve_config` every file
+    /// loader ends in. Connection behavior matches [`from_file`](Self::from_file).
     #[staticmethod]
     fn from_config(py: Python<'_>, config: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
-        let raw: RawConfig =
+        let document: InventoryDocument =
             depythonize(config).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let resolved = resolve_config(raw).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let resolved =
+            resolve_config(document.sismatic).map_err(|e| PyValueError::new_err(e.to_string()))?;
         Self::build(py, resolved)
     }
 

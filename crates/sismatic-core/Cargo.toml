@@ -12,7 +12,7 @@ license.workspace = true
 name = "simulated-device"
 required-features = ["simulator"]
 
-# One simulated SMP per device in a `devices.yaml`, served from one process.
+# One simulated SMP per device in an `inventory.yaml`, served from one process.
 # Same gate, and for the same reason.
 [[bin]]
 name = "simulated-fleet"

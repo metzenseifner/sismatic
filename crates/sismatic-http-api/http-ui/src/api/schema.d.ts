@@ -1626,7 +1626,7 @@ export interface components {
              *     reaches the fleet through `POST /v1/inventory/config/reset`, which
              *     re-reads it and adopts it wholesale — and the `/v1/inventory` scope can
              *     change the fleet without touching the file at all.
-             * @example /etc/sismatic/devices.toml
+             * @example /etc/sismatic/inventory.toml
              */
             config_path: string;
             /**
@@ -1642,7 +1642,7 @@ export interface components {
              *     restart, and also what makes an edit to the devices file appear to do
              *     nothing until a reset adopts it. Reported here so that "why did my edit
              *     not take" has an answer a caller can fetch.
-             * @example /var/lib/sismatic/devices.state.toml
+             * @example /var/lib/sismatic/inventory.state.toml
              */
             runtime_config_path?: string | null;
         };

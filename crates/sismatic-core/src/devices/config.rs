@@ -1,12 +1,40 @@
-//! Loading and resolving device definitions from a `devices.toml`.
+//! Loading and resolving device definitions from the `sismatic` section of an
+//! inventory file.
 //!
-//! The file has an optional `[defaults]` table and a list of `[[device]]`
+//! # One inventory, many readers
+//!
+//! An inventory file is shared: a site keeps *every* device it owns in one
+//! document, and each consumer reads the section addressed to it. Sismatic's is
+//! `sismatic`; any other top-level key belongs to someone else and is skipped
+//! unread, so a section for projectors, cameras or door controllers can sit
+//! beside this one without sismatic having an opinion on its contents. What
+//! sismatic does check is its own section, strictly (an unknown key there is an
+//! error), including the section's own `schema_version`, which this build
+//! requires to be [`SCHEMA_VERSION`]. The version is the section's and not the
+//! document's: each consumer versions what it owns. See [`InventoryDocument`]
+//! and [`SCHEMA`].
+//!
+//! ```yaml
+//! # yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json
+//! sismatic:
+//!   schema_version: 2
+//!   defaults: { username: admin, password: extron }
+//!   devices:
+//!     - { id: atrium-101, host: 10.0.0.7 }
+//! projectors:            # someone else's; sismatic never reads it
+//!   - { name: beamer-1, ip: 10.0.0.90 }
+//! ```
+//!
+//! The section has an optional `defaults` table and a list of `devices`
 //! tables. Each device inherits every default it does not set itself, so a
 //! nearby device can be a few lines while a far one overrides only the timeouts
 //! it needs:
 //!
 //! ```toml
-//! [defaults]
+//! [sismatic]
+//! schema_version = 2
+//!
+//! [sismatic.defaults]
 //! port = 22023       # optional, defaults to 22023
 //! connect_secs = 5   # optional, defaults to 5
 //! exchange_secs = 3   # optional, defaults to 3
@@ -17,13 +45,13 @@
 //! auto_disable_after = 2    # consecutive refusals that take a field out of the schedule; 0 disables
 //! self_heal_secs = 0        # retry an auto-disabled field this often; 0 never retries
 //!
-//! [[device]]
+//! [[sismatic.devices]]
 //! id = "atrium-101"
 //! host = "10.0.0.7"
 //! username = "admin"
 //! password = "extron"
 //!
-//! [[device]]
+//! [[sismatic.devices]]
 //! id = "annex-far"
 //! host = "10.9.40.12"
 //! username = "admin"
@@ -57,13 +85,13 @@
 //! [`auto_disable_after`]: DeviceConfig::auto_disable_after
 //! [`self_heal_secs`]: DeviceConfig::self_heal
 //!
-//! An optional list of `[[group]]` tables names one or more of those devices so
+//! An optional list of `groups` entries names one or more of those devices so
 //! they can be addressed as one — every member receives an instruction sent to
 //! the group. A group is only an `id` and the `devices` it contains; each must
-//! name a `[[device]]` above, and group ids share the device id namespace:
+//! name an entry in `devices`, and group ids share the device id namespace:
 //!
 //! ```toml
-//! [[group]]
+//! [[sismatic.groups]]
 //! id = "room-5"
 //! devices = ["atrium-101", "annex-far"]
 //! barrier_timeout_secs = 15   # default: the slowest member's connect + exchange
@@ -95,7 +123,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
-use serde::Deserialize;
+use serde::de::{self, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 // Re-exported rather than left for each consumer to depend on `uuid` itself.
 // It appears in a *public* field of `DeviceConfig`, so a crate that builds one
@@ -163,6 +192,33 @@ const DEFAULT_AUTO_DISABLE_AFTER: u32 = 2;
 /// gain capabilities without a restart (a license applied in the field) turns it
 /// on; see [`DeviceConfig::self_heal`].
 const DEFAULT_SELF_HEAL_SECS: u64 = 0;
+
+/// The `sismatic.schema_version` this build reads, and the one it writes.
+///
+/// Exactly one, not a range. Version 1 is the flat layout from before the
+/// inventory was shared — `defaults`, `devices` and `groups` at the top level,
+/// with no version key at all — and it is refused rather than read, because a
+/// top-level `devices` in a shared file may now be another consumer's.
+///
+/// The version of sismatic's section only. Other sections of the same file
+/// version themselves, or don't; nothing here reads them.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// Where [`SCHEMA`] is published, for a file's `$schema` reference:
+/// `# yaml-language-server: $schema=<this>` in YAML, `#:schema <this>` in TOML.
+///
+/// The version is in the file name rather than only inside the document, so a
+/// later version is published *beside* this one and a file pinned to v2 keeps
+/// validating against v2 after `main` moves on.
+pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json";
+
+/// The JSON Schema (draft-07) of an inventory whose `sismatic` section is at
+/// [`SCHEMA_VERSION`], as published at [`SCHEMA_URL`].
+///
+/// It pins down the `sismatic` section and leaves every other top-level key
+/// open, which is the same contract [`InventoryDocument`] enforces. The two are written separately; the tests compare the schema's
+/// key sets with the ones serde derives, so neither can gain a key alone.
+pub const SCHEMA: &str = include_str!("../../schemas/inventory.v2.schema.json");
 
 /// The namespace every device UUID is derived under.
 ///
@@ -426,7 +482,7 @@ pub enum Barrier {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupConfig {
     pub id: String,
-    /// Member device ids, in the order written; each resolves to a `[[device]]`.
+    /// Member device ids, in the order written; each resolves to an entry in `devices`.
     pub device_ids: Vec<String>,
     /// How long a group command waits for every member to reach the head of its
     /// queue before [`barrier`] decides what to do.
@@ -452,7 +508,7 @@ pub struct Resolved {
     pub groups: Vec<GroupConfig>,
 }
 
-/// Why a `devices.toml` could not be turned into [`DeviceConfig`]s.
+/// Why an inventory's `sismatic` section could not be turned into [`DeviceConfig`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     /// The file could not be read from disk (produced by the file loader).
@@ -475,17 +531,17 @@ pub enum ConfigError {
     /// device that keeps being asked for a field they believe they switched
     /// off — a fact visible only in the poll logs, if at all.
     UnknownDisabledField { device: String, field: String },
-    /// A `[[group]]` lists no member devices, so it could address nothing.
+    /// A group lists no member devices, so it could address nothing.
     EmptyGroup(String),
-    /// A `[[group]]` names a device id that no `[[device]]` defines.
+    /// A group names a device id that no entry in `devices` defines.
     UnknownGroupMember { group: String, device: String },
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::Io(e) => write!(f, "reading devices file: {e}"),
-            ConfigError::Parse(e) => write!(f, "parsing devices file: {e}"),
+            ConfigError::Io(e) => write!(f, "reading inventory: {e}"),
+            ConfigError::Parse(e) => write!(f, "parsing inventory: {e}"),
             ConfigError::UnsupportedFormat(ext) => {
                 write!(f, "unsupported config file extension `{ext}`")
             }
@@ -508,7 +564,7 @@ impl fmt::Display for ConfigError {
             ConfigError::UnknownGroupMember { group, device } => {
                 write!(
                     f,
-                    "group `{group}` names unknown device `{device}` (no matching [[device]])"
+                    "group `{group}` names unknown device `{device}` (no entry in `devices` has that id)"
                 )
             }
         }
@@ -518,61 +574,68 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 /// Read `path`, pick a deserializer from its extension, and resolve every device
-/// defined in it. Only the file read is impure; everything after is a pure
-/// function of the bytes. Available whenever at least one format feature
+/// in its `sismatic` section. Only the file read is impure; everything after is
+/// a pure function of the bytes. Available whenever at least one format feature
 /// (`toml`, `json`, `yaml`) is enabled.
 #[cfg(any(feature = "toml", feature = "yaml", feature = "json"))]
 pub fn load(path: impl AsRef<Path>) -> Result<Resolved, ConfigError> {
     resolve_config(load_raw(path)?)
 }
 
-/// [`load`], stopping one step short: the document as written, with no default
-/// folded in and nothing validated beyond its syntax.
+/// [`load`], stopping one step short: the `sismatic` section as written, with
+/// no default folded in and nothing validated beyond its syntax and the
+/// section's `schema_version`.
 ///
-/// For the caller that has to *amend* the document rather than only run it. A
-/// device added at runtime inherits `[defaults]` exactly as one in the file
+/// For the caller that has to *amend* the section rather than only run it. A
+/// device added at runtime inherits `defaults` exactly as one in the file
 /// does, and the only way to guarantee that is to put the amended [`RawConfig`]
 /// back through [`resolve_config`] — so the raw form has to survive startup.
 #[cfg(any(feature = "toml", feature = "yaml", feature = "json"))]
 pub fn load_raw(path: impl AsRef<Path>) -> Result<RawConfig, ConfigError> {
     let path = path.as_ref();
     let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Io(e.to_string()))?;
-    match path.extension().and_then(|e| e.to_str()) {
+    let document: InventoryDocument = match path.extension().and_then(|e| e.to_str()) {
         #[cfg(feature = "toml")]
-        Some("toml") => toml::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string())),
+        Some("toml") => toml::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))?,
         #[cfg(feature = "yaml")]
         Some("yaml") | Some("yml") => {
-            serde_saphyr::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))
+            serde_saphyr::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))?
         }
         #[cfg(feature = "json")]
-        Some("json") => serde_json::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string())),
-        other => Err(ConfigError::UnsupportedFormat(
-            other.unwrap_or("").to_string(),
-        )),
-    }
+        Some("json") => {
+            serde_json::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))?
+        }
+        other => {
+            return Err(ConfigError::UnsupportedFormat(
+                other.unwrap_or("").to_string(),
+            ));
+        }
+    };
+    Ok(document.sismatic)
 }
 
-/// Deserialize TOML text into a [`RawConfig`], then [`resolve_config`].
+/// Deserialize TOML inventory text, then [`resolve_config`] its `sismatic` section.
 #[cfg(feature = "toml")]
 pub fn from_toml_str(text: &str) -> Result<Resolved, ConfigError> {
-    let raw: RawConfig = toml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    resolve_config(raw)
+    let document: InventoryDocument =
+        toml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
+    resolve_config(document.sismatic)
 }
 
-/// Deserialize JSON text into a [`RawConfig`], then [`resolve_config`].
+/// Deserialize JSON inventory text, then [`resolve_config`] its `sismatic` section.
 #[cfg(feature = "json")]
 pub fn from_json_str(text: &str) -> Result<Resolved, ConfigError> {
-    let raw: RawConfig =
+    let document: InventoryDocument =
         serde_json::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    resolve_config(raw)
+    resolve_config(document.sismatic)
 }
 
-/// Deserialize YAML text into a [`RawConfig`], then [`resolve_config`].
+/// Deserialize YAML inventory text, then [`resolve_config`] its `sismatic` section.
 #[cfg(feature = "yaml")]
 pub fn from_yaml_str(text: &str) -> Result<Resolved, ConfigError> {
-    let raw: RawConfig =
+    let document: InventoryDocument =
         serde_saphyr::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    resolve_config(raw)
+    resolve_config(document.sismatic)
 }
 
 /// Format-agnostic entry point: consume an already-parsed [`RawConfig`] and
@@ -879,9 +942,127 @@ fn require<T>(device: &str, field: &'static str, value: Option<T>) -> Result<T, 
     })
 }
 
+// ---- the shared inventory document ---------------------------------------
+
+/// The top-level keys of an inventory written in the layout from before it was
+/// shared. Used only to make the refusal of such a file say what to do.
+const PRE_V2_KEYS: [&str; 5] = ["defaults", "devices", "device", "groups", "group"];
+
+/// An inventory file, as sismatic reads it: its `sismatic` section, and nothing
+/// else.
+///
+/// The document itself has no shape sismatic insists on. Every top-level key
+/// but `sismatic` belongs to another consumer, carries that consumer's own
+/// versioning if it has any, and is skipped as [`IgnoredAny`] — consumed, never
+/// interpreted — so its contents cannot fail sismatic's load, whatever they
+/// hold. There is deliberately no document-wide version: in a file several
+/// tools share, a top-level version would have to be owned by one of them, and
+/// would change whenever any of them did. Sismatic's version is its section's,
+/// [`RawConfig`]'s `schema_version`.
+///
+/// Hand-written `Deserialize`, not a derive, because a derive offers only two
+/// answers for unknown keys and this needs a third: `deny_unknown_fields` would
+/// refuse another consumer's section, and leaving it off would let a misspelled
+/// `sismtic` disappear along with everything else. Here the section is
+/// required, so a misspelling is a missing section.
+///
+/// Works with any self-describing serde format, which is how the Python SDK
+/// hands one over as a `dict`.
+#[derive(Debug, Default, Clone)]
+pub struct InventoryDocument {
+    /// Sismatic's section.
+    pub sismatic: RawConfig,
+}
+
+impl<'de> Deserialize<'de> for InventoryDocument {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(InventoryVisitor)
+    }
+}
+
+struct InventoryVisitor;
+
+impl<'de> Visitor<'de> for InventoryVisitor {
+    type Value = InventoryDocument;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("an inventory mapping with a `sismatic` section")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut sismatic: Option<RawConfig> = None;
+        let mut pre_v2_key: Option<String> = None;
+
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "sismatic" {
+                if sismatic.is_some() {
+                    return Err(de::Error::duplicate_field("sismatic"));
+                }
+                sismatic = Some(map.next_value()?);
+            } else {
+                // Not ours: skipped unread. Remembered only so a pre-v2 file
+                // is refused with directions rather than a bare "missing".
+                if pre_v2_key.is_none() && PRE_V2_KEYS.contains(&key.as_str()) {
+                    pre_v2_key = Some(key);
+                }
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+
+        match sismatic {
+            Some(sismatic) => Ok(InventoryDocument { sismatic }),
+            None => Err(de::Error::custom(format!(
+                "missing the `sismatic` section{}",
+                migration_hint(pre_v2_key.as_deref())
+            ))),
+        }
+    }
+}
+
+/// Why a `schema_version` other than [`SCHEMA_VERSION`] is refused.
+fn unsupported_version(found: u32) -> String {
+    if found < SCHEMA_VERSION {
+        format!(
+            "`sismatic.schema_version: {found}` is an older layout this build no longer reads; \
+             it reads `schema_version: {SCHEMA_VERSION}`{}",
+            migration_hint(Some(""))
+        )
+    } else {
+        format!(
+            "`sismatic.schema_version: {found}` is newer than this build, which reads \
+             `schema_version: {SCHEMA_VERSION}`; upgrade sismatic to read this file"
+        )
+    }
+}
+
+/// What to do about a refused document, said once for every error a refusal
+/// can produce.
+///
+/// The migration directions only when a pre-v2 key was seen at the top level,
+/// or the version was an old one (`pre_v2_key` is `Some("")`). Anything else,
+/// such as a device template or another tool's file, gets just the schema.
+fn migration_hint(pre_v2_key: Option<&str>) -> String {
+    let Some(key) = pre_v2_key else {
+        return format!(". Schema: {SCHEMA_URL}");
+    };
+    let seen = if key.is_empty() {
+        String::new()
+    } else {
+        format!(" (found a top-level `{key}`, which is the pre-v2 layout)")
+    };
+    format!(
+        "{seen}. To migrate a pre-v2 devices file, move `defaults`, `devices` and `groups` \
+         under a top-level `sismatic` key and add `schema_version: {SCHEMA_VERSION}` beside \
+         them (TOML: `[sismatic]` with `schema_version = {SCHEMA_VERSION}`, then \
+         `[sismatic.defaults]`, `[[sismatic.devices]]`, `[[sismatic.groups]]`); the singular \
+         `device` and `group` are no longer accepted. Schema: {SCHEMA_URL}"
+    )
+}
+
 // ---- raw deserialization mirror of the file ------------------------------
 
-/// The file as written, before any default is folded in.
+/// The `sismatic` section of an inventory as written, before any default is
+/// folded in.
 ///
 /// Public, fields and all, because the composition root holds one for the life
 /// of the process: a device added at runtime has to inherit `[defaults]` exactly
@@ -890,15 +1071,98 @@ fn require<T>(device: &str, field: &'static str, value: Option<T>) -> Result<T, 
 /// enforces every invariant a [`Resolved`] promises. A parallel "add one device"
 /// path would be a second place for duplicate ids, group membership and unknown
 /// field names to be checked, and a second place for one of them to be forgotten.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+///
+/// # Versioning
+///
+/// The section states its own `schema_version`, and deserializing one requires
+/// it to be [`SCHEMA_VERSION`]. The version is checked and not kept: a parsed
+/// `RawConfig` can only be the current layout, so a field for it would only
+/// ever hold one value, and every struct literal in the workspace would have to
+/// spell it.
+///
+/// That check is why `Deserialize` is hand-written. Every other key is exactly
+/// what `#[derive(Deserialize)]` with `deny_unknown_fields` and
+/// `#[serde(default)]` would accept.
+#[derive(Debug, Default, Clone)]
 pub struct RawConfig {
-    #[serde(default)]
     pub defaults: Defaults,
-    #[serde(default, alias = "device", alias = "devices")]
     pub devices: Vec<RawDevice>,
-    #[serde(default, alias = "group", alias = "groups")]
     pub groups: Vec<RawGroup>,
+}
+
+/// The keys of a `sismatic` section, in the order the schema lists them.
+const SECTION_FIELDS: &[&str] = &["schema_version", "defaults", "devices", "groups"];
+
+impl<'de> Deserialize<'de> for RawConfig {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_struct("RawConfig", SECTION_FIELDS, SectionVisitor)
+    }
+}
+
+struct SectionVisitor;
+
+impl<'de> Visitor<'de> for SectionVisitor {
+    type Value = RawConfig;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the `sismatic` section: a mapping with `schema_version: {SCHEMA_VERSION}`"
+        )
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut version: Option<u32> = None;
+        let mut defaults: Option<Defaults> = None;
+        let mut devices: Option<Vec<RawDevice>> = None;
+        let mut groups: Option<Vec<RawGroup>> = None;
+
+        fn once<T, E: de::Error>(slot: &Option<T>, key: &'static str) -> Result<(), E> {
+            match slot {
+                Some(_) => Err(E::duplicate_field(key)),
+                None => Ok(()),
+            }
+        }
+
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "schema_version" => {
+                    once(&version, "schema_version")?;
+                    let found: u32 = map.next_value()?;
+                    if found != SCHEMA_VERSION {
+                        return Err(de::Error::custom(unsupported_version(found)));
+                    }
+                    version = Some(found);
+                }
+                "defaults" => {
+                    once(&defaults, "defaults")?;
+                    defaults = Some(map.next_value()?);
+                }
+                "devices" => {
+                    once(&devices, "devices")?;
+                    devices = Some(map.next_value()?);
+                }
+                "groups" => {
+                    once(&groups, "groups")?;
+                    groups = Some(map.next_value()?);
+                }
+                other => return Err(de::Error::unknown_field(other, SECTION_FIELDS)),
+            }
+        }
+
+        if version.is_none() {
+            return Err(de::Error::custom(format!(
+                "the `sismatic` section is missing `schema_version`; this build reads \
+                 `schema_version: {SCHEMA_VERSION}`{}",
+                migration_hint(Some(""))
+            )));
+        }
+        Ok(RawConfig {
+            defaults: defaults.unwrap_or_default(),
+            devices: devices.unwrap_or_default(),
+            groups: groups.unwrap_or_default(),
+        })
+    }
 }
 
 /// Every field is optional: a default only applies where a device omits it.
@@ -999,18 +1263,21 @@ mod tests {
     use super::*;
 
     const USER_EXAMPLE: &str = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 connect_secs = 5
 exchange_secs = 3
 
-[[device]]
+[[sismatic.devices]]
 id = "atrium-101"
 host = "10.0.0.7"
 username = "admin"
 password = "extron"
 
-[[device]]
+[[sismatic.devices]]
 id = "annex-far"
 host = "10.9.40.12"
 username = "admin"
@@ -1049,12 +1316,15 @@ exchange_secs = 10
     #[test]
     fn device_overrides_default_port() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 connect_secs = 5
 exchange_secs = 3
 
-[[device]]
+[[sismatic.devices]]
 id = "odd-port"
 host = "10.0.0.9"
 username = "admin"
@@ -1067,14 +1337,17 @@ port = 22
     #[test]
     fn credentials_may_come_from_defaults() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
 connect_secs = 5
 exchange_secs = 3
 
-[[device]]
+[[sismatic.devices]]
 id = "bare"
 host = "10.0.0.5"
 "#;
@@ -1087,13 +1360,16 @@ host = "10.0.0.5"
     fn missing_resolvable_field_names_device_and_field() {
         // No password anywhere.
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 connect_secs = 5
 exchange_secs = 3
 
-[[device]]
+[[sismatic.devices]]
 id = "no-pass"
 host = "10.0.0.5"
 "#;
@@ -1109,7 +1385,10 @@ host = "10.0.0.5"
     #[test]
     fn missing_required_host_is_a_toml_error() {
         let text = r#"
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "no-host"
 "#;
         assert!(matches!(
@@ -1121,18 +1400,21 @@ id = "no-host"
     #[test]
     fn duplicate_ids_are_rejected() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
 connect_secs = 5
 exchange_secs = 3
 
-[[device]]
+[[sismatic.devices]]
 id = "dup"
 host = "10.0.0.1"
 
-[[device]]
+[[sismatic.devices]]
 id = "dup"
 host = "10.0.0.2"
 "#;
@@ -1145,7 +1427,10 @@ host = "10.0.0.2"
     #[test]
     fn unknown_field_is_rejected() {
         let text = r#"
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "typo"
 host = "10.0.0.1"
 port = 22023
@@ -1162,14 +1447,110 @@ hostname = "oops"
     }
 
     #[test]
-    fn empty_config_yields_no_devices() {
-        assert_eq!(from_toml_str("").unwrap(), Resolved::default());
+    fn an_empty_section_yields_no_devices() {
+        let text = "[sismatic]\nschema_version = 2\n";
+        assert_eq!(from_toml_str(text).unwrap(), Resolved::default());
+    }
+
+    /// The `Parse` message of a document that must not load.
+    fn refusal(text: &str) -> String {
+        match from_toml_str(text).unwrap_err() {
+            ConfigError::Parse(message) => message,
+            other => panic!("expected a parse refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_empty_file_is_refused_for_want_of_a_version() {
+        assert!(refusal("").contains("missing the `sismatic` section"));
+    }
+
+    #[test]
+    fn a_pre_v2_devices_file_is_refused_with_directions() {
+        let message = refusal(
+            r#"
+[defaults]
+username = "admin"
+password = "extron"
+
+[[device]]
+id = "a"
+host = "10.0.0.1"
+"#,
+        );
+        assert!(
+            message.contains("missing the `sismatic` section"),
+            "{message}"
+        );
+        assert!(message.contains("pre-v2"), "{message}");
+        assert!(message.contains("[[sismatic.devices]]"), "{message}");
+    }
+
+    #[test]
+    fn a_section_without_a_version_is_refused() {
+        let message = refusal("[sismatic]\ndevices = []\n");
+        assert!(message.contains("missing `schema_version`"), "{message}");
+    }
+
+    #[test]
+    fn only_the_current_schema_version_is_read() {
+        let older = refusal("[sismatic]\nschema_version = 1\n");
+        assert!(older.contains("older layout"), "{older}");
+        let newer = refusal("[sismatic]\nschema_version = 3\n");
+        assert!(newer.contains("upgrade sismatic"), "{newer}");
+    }
+
+    /// The point of the shared inventory: another consumer's section is never
+    /// read, so nothing in it can fail sismatic's load — not even keys that
+    /// look like sismatic's own, at the top level or inside it.
+    #[test]
+    fn other_consumers_sections_are_skipped_unread() {
+        let text = r#"
+schema_version = 7   # a version, but not sismatic's
+devices = "not ours, and not even a list"
+
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
+id = "a"
+host = "10.0.0.1"
+username = "admin"
+password = "extron"
+
+[projectors]
+vendor = "anyone"
+
+[[projectors.units]]
+name = "beamer-1"
+ip = "10.0.0.90"
+lamp_hours = 1234.5
+"#;
+        let resolved = from_toml_str(text).unwrap();
+        assert_eq!(resolved.devices.len(), 1);
+        assert_eq!(resolved.devices[0].id, "a");
+    }
+
+    /// Lenient at the top, strict inside: a misspelling in sismatic's own
+    /// section is still an error naming the key.
+    #[test]
+    fn the_sismatic_section_itself_is_strict() {
+        let unknown = refusal("[sismatic]\nschema_version = 2\ndevice_list = []\n");
+        assert!(unknown.contains("device_list"), "{unknown}");
+        // The singular TOML spellings of v1 are gone with it.
+        let singular = refusal(
+            "[sismatic]\nschema_version = 2\n[[sismatic.device]]\nid = \"a\"\nhost = \"10.0.0.1\"\n",
+        );
+        assert!(singular.contains("`device`"), "{singular}");
     }
 
     #[test]
     fn no_defaults_table_is_fine_when_devices_are_complete() {
         let text = r#"
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "self-contained"
 host = "10.0.0.1"
 port = 22023
@@ -1185,7 +1566,10 @@ exchange_secs = 3
     fn port_and_timeouts_fall_back_to_built_in_defaults() {
         // Neither the device nor a `[defaults]` table names port/connect_secs/exchange_secs.
         let text = r#"
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "sparse"
 host = "10.0.0.5"
 username = "admin"
@@ -1210,7 +1594,10 @@ password = "extron"
     #[test]
     fn eager_retry_inherits_from_defaults_and_overrides_per_device() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
@@ -1219,11 +1606,11 @@ exchange_secs = 3
 eager = true
 eager_retry_secs = 45
 
-[[device]]
+[[sismatic.devices]]
 id = "inherits"
 host = "10.0.0.5"
 
-[[device]]
+[[sismatic.devices]]
 id = "overrides"
 host = "10.0.0.6"
 eager_retry_secs = 10
@@ -1242,7 +1629,10 @@ eager_retry_secs = 10
     #[test]
     fn eager_retry_secs_zero_disables_the_retry() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
@@ -1251,7 +1641,7 @@ exchange_secs = 3
 eager = true
 eager_retry_secs = 0
 
-[[device]]
+[[sismatic.devices]]
 id = "give-up"
 host = "10.0.0.5"
 "#;
@@ -1272,16 +1662,19 @@ host = "10.0.0.5"
     #[test]
     fn cold_backoff_inherits_from_defaults_and_overrides_per_device() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 username = "admin"
 password = "extron"
 cold_backoff_secs = 45
 
-[[device]]
+[[sismatic.devices]]
 id = "inherits"
 host = "10.0.0.5"
 
-[[device]]
+[[sismatic.devices]]
 id = "overrides"
 host = "10.0.0.6"
 cold_backoff_secs = 10
@@ -1301,12 +1694,15 @@ cold_backoff_secs = 10
     fn cold_backoff_secs_zero_disables_the_gate() {
         // The opt-out: every caller dials, as before the gate existed.
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 username = "admin"
 password = "extron"
 cold_backoff_secs = 0
 
-[[device]]
+[[sismatic.devices]]
 id = "always-dials"
 host = "10.0.0.5"
 "#;
@@ -1316,7 +1712,10 @@ host = "10.0.0.5"
     #[test]
     fn eager_and_sis_keepalive_inherit_from_defaults() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
@@ -1325,7 +1724,7 @@ exchange_secs = 3
 eager = true
 sis_keepalive_secs = 90
 
-[[device]]
+[[sismatic.devices]]
 id = "warm"
 host = "10.0.0.5"
 "#;
@@ -1337,7 +1736,10 @@ host = "10.0.0.5"
     #[test]
     fn sis_keepalive_secs_zero_disables_the_sis_keepalive() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
@@ -1346,7 +1748,7 @@ exchange_secs = 3
 eager = true
 sis_keepalive_secs = 0
 
-[[device]]
+[[sismatic.devices]]
 id = "warm-once"
 host = "10.0.0.5"
 "#;
@@ -1358,7 +1760,10 @@ host = "10.0.0.5"
     #[test]
     fn a_device_overrides_eager_and_sis_keepalive_from_defaults() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 username = "admin"
 password = "extron"
@@ -1367,12 +1772,12 @@ exchange_secs = 3
 eager = true
 sis_keepalive_secs = 120
 
-[[device]]
+[[sismatic.devices]]
 id = "lazy-one"
 host = "10.0.0.5"
 eager = false
 
-[[device]]
+[[sismatic.devices]]
 id = "slow-poll"
 host = "10.0.0.6"
 sis_keepalive_secs = 30
@@ -1386,19 +1791,22 @@ sis_keepalive_secs = 30
     }
 
     const GROUP_EXAMPLE: &str = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 username = "admin"
 password = "extron"
 
-[[device]]
+[[sismatic.devices]]
 id = "room-5-front"
 host = "10.0.0.7"
 
-[[device]]
+[[sismatic.devices]]
 id = "room-5-back"
 host = "10.0.0.8"
 
-[[group]]
+[[sismatic.groups]]
 id = "room-5"
 devices = ["room-5-front", "room-5-back"]
 "#;
@@ -1464,23 +1872,26 @@ devices = ["room-5-front", "room-5-back"]
     #[test]
     fn the_default_barrier_timeout_follows_the_slowest_member() {
         let text = r#"
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 username = "admin"
 password = "extron"
 
-[[device]]
+[[sismatic.devices]]
 id = "quick"
 host = "10.0.0.7"
 connect_secs = 1
 exchange_secs = 1
 
-[[device]]
+[[sismatic.devices]]
 id = "slow"
 host = "10.0.0.8"
 connect_secs = 20
 exchange_secs = 5
 
-[[group]]
+[[sismatic.groups]]
 id = "room-5"
 devices = ["quick", "slow"]
 "#;
@@ -1493,13 +1904,16 @@ devices = ["quick", "slow"]
     #[test]
     fn a_group_naming_an_unknown_device_is_rejected() {
         let text = r#"
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "room-5-front"
 host = "10.0.0.7"
 username = "admin"
 password = "extron"
 
-[[group]]
+[[sismatic.groups]]
 id = "room-5"
 devices = ["room-5-front", "ghost"]
 "#;
@@ -1515,13 +1929,16 @@ devices = ["room-5-front", "ghost"]
     #[test]
     fn an_empty_group_is_rejected() {
         let text = r#"
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "a"
 host = "10.0.0.7"
 username = "admin"
 password = "extron"
 
-[[group]]
+[[sismatic.groups]]
 id = "empty"
 devices = []
 "#;
@@ -1536,13 +1953,16 @@ devices = []
         // Groups and devices share one id namespace, so a group may not reuse a
         // device id.
         let text = r#"
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "room-5"
 host = "10.0.0.7"
 username = "admin"
 password = "extron"
 
-[[group]]
+[[sismatic.groups]]
 id = "room-5"
 devices = ["room-5"]
 "#;
@@ -1576,8 +1996,8 @@ devices = ["room-5"]
     /// One device, with whatever `[defaults]` and device keys `extra` supplies.
     fn one_device(defaults: &str, extra: &str) -> Result<DeviceConfig, ConfigError> {
         let text = format!(
-            "[defaults]\nusername = \"admin\"\npassword = \"extron\"\n{defaults}\n\
-             [[device]]\nid = \"smp\"\nhost = \"10.0.0.7\"\n{extra}\n"
+            "[sismatic]\nschema_version = 2\n[sismatic.defaults]\nusername = \"admin\"\npassword = \"extron\"\n{defaults}\n\
+             [[sismatic.devices]]\nid = \"smp\"\nhost = \"10.0.0.7\"\n{extra}\n"
         );
         from_toml_str(&text).map(|resolved| resolved.devices.into_iter().next().unwrap())
     }
@@ -1759,9 +2179,9 @@ devices = ["room-5"]
     /// one.
     #[test]
     fn two_hosts_are_two_devices() {
-        let text = "[defaults]\nusername = \"admin\"\npassword = \"extron\"\n\
-                    [[device]]\nid = \"a\"\nhost = \"10.0.0.7\"\n\
-                    [[device]]\nid = \"a-moved\"\nhost = \"10.0.0.8\"\n";
+        let text = "[sismatic]\nschema_version = 2\n[sismatic.defaults]\nusername = \"admin\"\npassword = \"extron\"\n\
+                    [[sismatic.devices]]\nid = \"a\"\nhost = \"10.0.0.7\"\n\
+                    [[sismatic.devices]]\nid = \"a-moved\"\nhost = \"10.0.0.8\"\n";
         let devices = from_toml_str(text).unwrap().devices;
         assert_ne!(devices[0].uuid, devices[1].uuid);
     }
@@ -1770,9 +2190,9 @@ devices = ["room-5"]
     /// the one a fingerprint that forgot to include the id would break.
     #[test]
     fn two_ids_are_two_devices() {
-        let text = "[defaults]\nusername = \"admin\"\npassword = \"extron\"\n\
-                    [[device]]\nid = \"a\"\nhost = \"10.0.0.7\"\n\
-                    [[device]]\nid = \"b\"\nhost = \"10.0.0.7\"\n";
+        let text = "[sismatic]\nschema_version = 2\n[sismatic.defaults]\nusername = \"admin\"\npassword = \"extron\"\n\
+                    [[sismatic.devices]]\nid = \"a\"\nhost = \"10.0.0.7\"\n\
+                    [[sismatic.devices]]\nid = \"b\"\nhost = \"10.0.0.7\"\n";
         let devices = from_toml_str(text).unwrap().devices;
         assert_ne!(devices[0].uuid, devices[1].uuid);
     }
@@ -1914,7 +2334,7 @@ mod resolve_config_tests {
 }
 
 /// The same logical document in JSON resolves to the same devices as its TOML
-/// twin, because both feed one `serde::Deserialize` — see the design note
+/// twin, a `$schema` key being just another section sismatic skips, because both feed one `serde::Deserialize` — see the design note
 /// `docs/format-agnostic-config-opt-in-features.md`, Deep dive A.
 #[cfg(all(test, feature = "json"))]
 mod json_tests {
@@ -1924,9 +2344,13 @@ mod json_tests {
     fn json_document_resolves() {
         let text = r#"
         {
-          "defaults": { "port": 22023, "username": "admin", "password": "extron",
-                        "connect_secs": 5, "exchange_secs": 3 },
-          "device": [ { "id": "a", "host": "10.0.0.1" } ]
+          "$schema": "https://example.invalid/any-editor-hint.json",
+          "sismatic": {
+            "schema_version": 2,
+            "defaults": { "port": 22023, "username": "admin", "password": "extron",
+                          "connect_secs": 5, "exchange_secs": 3 },
+            "devices": [ { "id": "a", "host": "10.0.0.1" } ]
+          }
         }"#;
         let devices = from_json_str(text).unwrap().devices;
         assert_eq!(devices.len(), 1);
@@ -1944,20 +2368,214 @@ mod yaml_tests {
     #[test]
     fn yaml_document_resolves() {
         let text = "
-defaults:
-  port: 22023
-  username: admin
-  password: extron
-  connect_secs: 5
-  exchange_secs: 3
-device:
-  - id: a
-    host: \"10.0.0.1\"
+sismatic:
+  schema_version: 2
+  defaults:
+    port: 22023
+    username: admin
+    password: extron
+    connect_secs: 5
+    exchange_secs: 3
+  devices:
+    - id: a
+      host: \"10.0.0.1\"
 ";
         let devices = from_yaml_str(text).unwrap().devices;
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].id, "a");
         assert_eq!(devices[0].port, 22023);
         assert_eq!(devices[0].username, "admin");
+    }
+
+    /// `sismatic:` with everything under it commented out is YAML null, which
+    /// states no version and so is refused like any section without one. A
+    /// fleet that is empty on purpose says `schema_version: 2` and nothing else.
+    #[test]
+    fn a_null_section_is_refused_and_a_versioned_empty_one_is_not() {
+        let null = "sismatic:\n  # devices: []\n";
+        assert!(matches!(from_yaml_str(null), Err(ConfigError::Parse(_))));
+        let empty = "sismatic:\n  schema_version: 2\n";
+        assert_eq!(from_yaml_str(empty).unwrap(), Resolved::default());
+    }
+
+    /// The demo inventory resolves, and the parts of it that belong to other
+    /// consumers do not get in the way.
+    #[test]
+    fn the_demo_inventory_resolves() {
+        let resolved =
+            from_yaml_str(include_str!("../../tests/fixtures/demo_inventory.yaml")).unwrap();
+        assert_eq!(resolved.devices.len(), 11);
+        assert_eq!(resolved.groups.len(), 5);
+    }
+}
+
+/// [`SCHEMA`] is hand-written; these hold it to the types it describes. Each
+/// key set is read off the serde derive itself (the `fields` a derived
+/// `Deserialize` hands its deserializer), so a key added to a `Raw*` struct and
+/// not to the schema, or the reverse, fails here rather than in an editor.
+#[cfg(test)]
+mod schema_tests {
+    use std::collections::BTreeSet;
+
+    use serde::de::{self, Deserialize, Deserializer, Visitor};
+    use serde_json::Value;
+
+    use super::*;
+
+    /// The field (or variant) names a derived `Deserialize` declares.
+    fn serde_names<T: for<'de> Deserialize<'de>>() -> BTreeSet<&'static str> {
+        struct Probe<'a>(&'a mut &'static [&'static str]);
+
+        impl<'de> Deserializer<'de> for Probe<'_> {
+            type Error = de::value::Error;
+
+            fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+                Err(de::Error::custom("probe"))
+            }
+
+            fn deserialize_struct<V: Visitor<'de>>(
+                self,
+                _: &'static str,
+                fields: &'static [&'static str],
+                _: V,
+            ) -> Result<V::Value, Self::Error> {
+                *self.0 = fields;
+                Err(de::Error::custom("probe"))
+            }
+
+            fn deserialize_enum<V: Visitor<'de>>(
+                self,
+                _: &'static str,
+                variants: &'static [&'static str],
+                _: V,
+            ) -> Result<V::Value, Self::Error> {
+                *self.0 = variants;
+                Err(de::Error::custom("probe"))
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct seq tuple
+                tuple_struct map identifier ignored_any
+            }
+        }
+
+        let mut names: &'static [&'static str] = &[];
+        let _ = T::deserialize(Probe(&mut names));
+        assert!(!names.is_empty(), "the probe saw no struct or enum");
+        names.iter().copied().collect()
+    }
+
+    fn schema() -> Value {
+        serde_json::from_str(SCHEMA).expect("SCHEMA is JSON")
+    }
+
+    fn keys(object: &Value) -> BTreeSet<&str> {
+        object
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    fn strings(array: &Value) -> BTreeSet<&str> {
+        array
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|v| v.as_str().expect("a string"))
+            .collect()
+    }
+
+    #[test]
+    fn the_schema_names_its_own_url_and_version() {
+        let schema = schema();
+        assert_eq!(schema["$id"], SCHEMA_URL);
+        assert_eq!(
+            schema["definitions"]["section"]["properties"]["schema_version"]["const"],
+            SCHEMA_VERSION
+        );
+        assert_eq!(strings(&schema["required"]), BTreeSet::from(["sismatic"]));
+        // The shared-inventory contract: other top-level sections are open.
+        assert_ne!(schema["additionalProperties"], Value::Bool(false));
+    }
+
+    #[test]
+    fn every_section_key_set_matches_its_struct() {
+        let schema = schema();
+        let definitions = &schema["definitions"];
+        assert_eq!(
+            keys(&definitions["section"]["properties"]),
+            serde_names::<RawConfig>()
+        );
+        assert_eq!(
+            keys(&definitions["defaults"]["properties"]),
+            serde_names::<Defaults>()
+        );
+        assert_eq!(
+            keys(&definitions["device"]["properties"]),
+            serde_names::<RawDevice>()
+        );
+        assert_eq!(
+            keys(&definitions["group"]["properties"]),
+            serde_names::<RawGroup>()
+        );
+        assert_eq!(
+            strings(&definitions["barrier"]["enum"]),
+            serde_names::<RawBarrier>()
+        );
+        for strict in ["section", "defaults", "device", "group"] {
+            assert_eq!(
+                definitions[strict]["additionalProperties"],
+                Value::Bool(false),
+                "`{strict}` is strict in the loader, so it is strict in the schema"
+            );
+        }
+    }
+
+    /// `required` agrees with the loader in both directions: an object of only
+    /// the required keys loads, and dropping any one of them does not.
+    #[test]
+    fn required_keys_match_what_the_loader_requires() {
+        fn check<T: for<'de> Deserialize<'de>>(definition: &Value, sample: Value) {
+            let required = strings(&definition["required"]);
+            let only_required: serde_json::Map<String, Value> = sample
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(k, _)| required.contains(k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            assert_eq!(
+                only_required.len(),
+                required.len(),
+                "sample lacks a required key"
+            );
+            serde_json::from_value::<T>(Value::Object(only_required.clone()))
+                .expect("the required keys alone load");
+            for key in &required {
+                let mut without = only_required.clone();
+                without.remove(*key);
+                assert!(
+                    serde_json::from_value::<T>(Value::Object(without)).is_err(),
+                    "`{key}` is marked required but the loader accepts its absence"
+                );
+            }
+        }
+        let schema = schema();
+        let definitions = &schema["definitions"];
+        check::<RawConfig>(
+            &definitions["section"],
+            serde_json::json!({ "schema_version": SCHEMA_VERSION, "devices": [] }),
+        );
+        check::<RawDevice>(
+            &definitions["device"],
+            serde_json::json!({ "id": "a", "host": "10.0.0.1", "port": 22023 }),
+        );
+        check::<RawGroup>(
+            &definitions["group"],
+            serde_json::json!({ "id": "g", "devices": ["a"], "barrier": "fail_batch" }),
+        );
     }
 }

@@ -22,7 +22,7 @@ pip install sismatic
 from sismatic import Sis
 
 # No connections are opened here; devices connect lazily on first use.
-sis = Sis.from_file("devices.toml")
+sis = Sis.from_file("inventory.toml")
 
 for device_id in sorted(sis.ids()):
     print(device_id)
@@ -35,7 +35,7 @@ sis.command("atrium-101", "start")           # run a recorder command
 Use optionally as a context manager to control the teardown of the session deterministically:
 
 ```py
-with Sis.from_file("devices.toml") as sis:
+with Sis.from_file("inventory.toml") as sis:
     sis.command("atrium-101", "start")
 # every SSH connection is closed on exit
 ```
@@ -45,12 +45,18 @@ with Sis.from_file("devices.toml") as sis:
 ### from_file
 
 `from_file` picks the deserializer from the extension (`.toml`, `.json`,
-`.yaml`/`.yml`). A config is a `defaults` table plus a list of devices:
+`.yaml`/`.yml`). The file is an *inventory*: one top-level section per
+consumer, each versioning itself. Sismatic reads its own `sismatic` section — a `schema_version`, a `defaults`
+table plus a list of devices — and skips every other top-level section unread,
+so a site can keep one inventory for all of its equipment:
 
 TOML:
 
 ```toml
-[defaults]
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
 port = 22023
 connect_secs = 5
 exchange_secs = 3
@@ -58,13 +64,13 @@ eager = true              # open connections up front instead of on first use
 sis_keepalive_secs = 120  # while warm, probe idle devices so connections stay warm
 eager_retry_secs = 30     # while cold, retry connecting to unreachable eager devices
 
-[[device]]
+[[sismatic.devices]]
 id = "atrium-101"
 host = "10.0.0.7"
 username = "admin"
 password = "extron"
 
-[[device]]
+[[sismatic.devices]]
 id = "annex-far"
 host = "10.0.0.8"
 username = "admin"
@@ -76,41 +82,55 @@ exchange_secs = 8
 YAML:
 
 ```yaml
----
-defaults:
-  username: "joe"
-  password: "schmoe"
-  eager: true
-  sis_keepalive_secs: 120
-  eager_retry_secs: 30
+# yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json
+sismatic:
+  schema_version: 2
+  defaults:
+    username: "joe"
+    password: "schmoe"
+    eager: true
+    sis_keepalive_secs: 120
+    eager_retry_secs: 30
 
-devices:
-  - id: Hall A
-    host: 10.0.150.1
-  - id: Hall B
-    host: 10.0.150.2
-  - id: Hall C
-    host: 10.0.150.3
+  devices:
+    - id: Hall A
+      host: 10.0.150.1
+    - id: Hall B
+      host: 10.0.150.2
+    - id: Hall C
+      host: 10.0.150.3
+
+# Another consumer's section; sismatic never reads it.
+projectors:
+  - name: Hall A beamer
+    ip: 10.0.150.90
 ```
+
+The `$schema` comment gives editors with a YAML language server completion and
+validation for the `sismatic` section. A file with no `sismatic` section, or a
+section without `schema_version: 2`, is refused with directions for migrating it.
 
 ### Device groups
 
-A `[[group]]` names one or more devices so they act as one — the case being
+A group names one or more devices so they act as one — the case being
 more than one recorder in a physical room that must start together. Addressing
 the group
 id sends the instruction to every member at once, over the members' own warm
 connections:
 
 ```toml
-[[device]]
+[sismatic]
+schema_version = 2
+
+[[sismatic.devices]]
 id = "room-5-front"
 host = "10.0.0.7"
 
-[[device]]
+[[sismatic.devices]]
 id = "room-5-back"
 host = "10.0.0.8"
 
-[[group]]
+[[sismatic.groups]]
 id = "room-5"
 devices = ["room-5-front", "room-5-back"]
 ```
@@ -133,7 +153,8 @@ fails, the call raises, naming which members failed.
 ### from_config
 
 Not using a file? `Sis.from_config(mapping)` takes an already-parsed `dict`
-shaped the same way, so you own the parsing. You can have a source config in
+shaped the same way (a `sismatic` section holding `schema_version`), so you own
+the parsing. You can have a source config in
 any format like INI, XML, a database row, or environment variables with any
 parser that can produce a dictionary in the expected format.
 
@@ -144,21 +165,24 @@ from sismatic import Sis
 import logging
 logging.basicConfig(level=logging.DEBUG)
 
-devices = {
-  "defaults": {
-    "username": "joe",
-    "password": "schmoe",
-    "eager": True,
-    "sis_keepalive_secs": 120,
-    "eager_retry_secs": 30,
-    "port": 22023,
+inventory = {
+  "sismatic": {
+    "schema_version": 2,
+    "defaults": {
+      "username": "joe",
+      "password": "schmoe",
+      "eager": True,
+      "sis_keepalive_secs": 120,
+      "eager_retry_secs": 30,
+      "port": 22023,
+    },
+    "devices": [
+        {"id": "Hall A", "host": "https://10.0.150.1"},
+        {"id": "Hall B", "host": "https://10.0.150.2"},
+    ],
   },
-  "devices": [
-      {"id": "Hall A", "host": "https://10.0.150.1"},
-      {"id": "Hall B", "host": "https://10.0.150.2"},
-  ],
 }
-sis = Sis.from_config(devices)
+sis = Sis.from_config(inventory)
 print(sis.ids())
 ```
 
@@ -212,7 +236,7 @@ def run_job(sis: Sis, job: RecordingJob) -> None:
 
 
 def main() -> None:
-    with Sis.from_file("devices.toml") as sis:
+    with Sis.from_file("inventory.toml") as sis:
         jobs = [
             RecordingJob(device_id="atrium-101", title="Week 4 — Lecture"),
             RecordingJob(device_id="annex-far", title="Week 4 — Overflow Room"),

@@ -49,7 +49,7 @@ use sismatic_api_types::{
 };
 use sismatic_core::devices::config::{
     Barrier, ConfigError, Defaults, DeviceConfig, GroupConfig, Password, RawBarrier, RawConfig,
-    RawDevice, RawGroup, Resolved, load_raw, resolve_config,
+    RawDevice, RawGroup, Resolved, SCHEMA_URL, SCHEMA_VERSION, load_raw, resolve_config,
 };
 use sismatic_core::devices::registry::{Registry, RegistryChange};
 use sismatic_core::devices::sis_keepalive::SisKeepalive;
@@ -870,15 +870,29 @@ async fn reconcile(
 /// [`ExportQuery::include_secrets`] is. Deriving `Serialize` over there would
 /// remove that guarantee for one convenience.
 ///
-/// Field-for-field the devices file's shape, so a document rendered here is one
+/// Field-for-field an inventory's shape, so a document rendered here is one
 /// the loader reads back — which is the whole purpose of the route.
+///
+/// Only sismatic's section. The other sections of the inventory the fleet came
+/// from were never read, so they cannot be exported; an export is a
+/// description of what *sismatic* is running.
 #[derive(Debug, serde::Serialize)]
 struct ExportDocument {
+    #[serde(rename = "$schema", skip_serializing_if = "Option::is_none")]
+    schema: Option<&'static str>,
+    sismatic: ExportSection,
+}
+
+/// The `sismatic` section, versioned by itself as the loader requires. The
+/// version leads because TOML wants a table's plain keys before its subtables.
+#[derive(Debug, serde::Serialize)]
+struct ExportSection {
+    schema_version: u32,
     #[serde(skip_serializing_if = "ExportDefaults::is_empty")]
     defaults: ExportDefaults,
-    #[serde(rename = "device", skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     devices: Vec<ExportDevice>,
-    #[serde(rename = "group", skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     groups: Vec<ExportGroup>,
 }
 
@@ -936,7 +950,7 @@ struct ExportGroup {
 /// wrong format.
 fn format_of(path: &Path) -> ExportFormat {
     // Think: pick the format from the file extension, defaulting to TOML, the format of
-    // the default `devices.toml`.
+    // the default `inventory.toml`.
     match path.extension().and_then(|e| e.to_str()) {
         Some("json") => ExportFormat::Json,
         Some("yaml" | "yml") => ExportFormat::Yaml,
@@ -958,7 +972,8 @@ fn render(
 ) -> Result<String, InventoryRefusal> {
     // Principle: round trip: the barrier uses the file's spelling and every format has an arm
     // core's loader reads, so an export loads back through that loader.
-    let document = ExportDocument {
+    let section = ExportSection {
+        schema_version: SCHEMA_VERSION,
         defaults: ExportDefaults::default(),
         devices: fleet
             .iter()
@@ -1006,22 +1021,35 @@ fn render(
             })
             .collect(),
     };
+    let document = ExportDocument {
+        // JSON has no comments, so its schema reference is a key — one the
+        // loader skips like any section that is not sismatic's.
+        schema: matches!(query.format, ExportFormat::Json).then_some(SCHEMA_URL),
+        sismatic: section,
+    };
 
     // One arm per format core's loader dispatches on, so an export can always be
     // saved under an extension that reads it back. Wildcard-free: a fourth
     // format is a build error here rather than a route that answers 200 with
     // something nobody can load.
+    //
+    // YAML and TOML carry the schema reference as the comment their editors'
+    // language servers look for, so an exported file validates where it lands.
     let rendered = match query.format {
-        ExportFormat::Toml => toml::to_string_pretty(&document).map_err(|e| e.to_string()),
+        ExportFormat::Toml => toml::to_string_pretty(&document)
+            .map(|text| format!("#:schema {SCHEMA_URL}\n{text}"))
+            .map_err(|e| e.to_string()),
         ExportFormat::Json => serde_json::to_string_pretty(&document).map_err(|e| e.to_string()),
         // The serializer half of the crate core reads YAML with, so the two ends
         // of a round trip are one implementation's idea of the format. It
         // rendered as JSON until now — valid YAML 1.2, since JSON is a subset,
         // but not YAML anyone would want to edit, which is the whole point of
         // asking for YAML.
-        ExportFormat::Yaml => serde_saphyr::to_string(&document).map_err(|e| e.to_string()),
+        ExportFormat::Yaml => serde_saphyr::to_string(&document)
+            .map(|text| format!("# yaml-language-server: $schema={SCHEMA_URL}\n{text}"))
+            .map_err(|e| e.to_string()),
     };
-    rendered.map_err(|e| InventoryRefusal::Source(format!("rendering the devices document: {e}")))
+    rendered.map_err(|e| InventoryRefusal::Source(format!("rendering the inventory document: {e}")))
 }
 
 #[cfg(test)]
@@ -1861,8 +1889,14 @@ mod tests {
             "a JSON rendering is valid YAML and is not what was asked for:\n{exported}"
         );
         assert!(
-            exported.contains("\n- id: atrium"),
+            exported
+                .lines()
+                .any(|line| line.trim_start().starts_with("- id: atrium")),
             "block sequences and mappings, not flow ones:\n{exported}"
+        );
+        assert!(
+            exported.starts_with("# yaml-language-server: $schema="),
+            "an export names its schema where an editor looks for it:\n{exported}"
         );
 
         let reloaded = sismatic_core::devices::config::from_yaml_str(&exported)
@@ -1891,7 +1925,7 @@ mod tests {
             std::thread::current().id()
         ));
         std::fs::create_dir_all(&dir).expect("a scratch directory");
-        let path = dir.join("devices.toml");
+        let path = dir.join("inventory.toml");
 
         // The file's fleet, rendered through the very function the export route
         // uses — so the fixture cannot drift from what this server writes.

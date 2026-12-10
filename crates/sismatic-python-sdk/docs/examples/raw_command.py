@@ -6,8 +6,11 @@ PAYLOAD = "\x1bCN\r"  # ESC CN CR: read the unit name. Reboot would be "\x1b1BOO
 UNTIL = "\r\n"         # stop reading once this appears in the reply
 
 sis = Sis.from_config({
-    "defaults": {"username": "admin", "password": "extron", "port": 22023},
-    "devices": [{"id": "smp", "host": "10.0.0.50"}],
+    "sismatic": {
+        "schema_version": 2,
+        "defaults": {"username": "admin", "password": "extron", "port": 22023},
+        "devices": [{"id": "smp", "host": "10.0.0.50"}],
+    },
 })
 
 try:

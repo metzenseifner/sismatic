@@ -33,14 +33,14 @@ http:
   host: 0.0.0.0
   port: 8080
 
-# The fleet, relative to this file's directory — so /etc/sismatic/devices.yaml.
+# The fleet, relative to this file's directory — so /etc/sismatic/inventory.yaml.
 #
 # The image ships that file holding an empty fleet, which is what lets the
 # image run with nothing mounted. Give it a real fleet by mounting a ConfigMap
 # over it, or add devices at runtime through POST /v1/inventory.
 #
 # `runtime_config_path` is deliberately unset, as it is in the sibling file and
-# for the same reason: with nothing persisted, the devices file is
+# for the same reason: with nothing persisted, the inventory is
 # unambiguously authoritative and a restarted pod returns to exactly what it
 # says — which is the behaviour a declarative deployment already expects of
 # every other file it mounts. Setting it in a container needs more than the
@@ -48,4 +48,4 @@ http:
 # state it exists to preserve is lost on the next reschedule while the devices
 # file it shadows is still ignored.
 inventory:
-  config_path: devices.yaml
+  config_path: inventory.yaml

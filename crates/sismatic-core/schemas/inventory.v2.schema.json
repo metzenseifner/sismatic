@@ -1,0 +1,213 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json",
+  "title": "Inventory (sismatic section, schema_version 2)",
+  "description": "A site's shared device inventory. Each consumer owns one top-level section, including that section's versioning; sismatic reads `sismatic` and skips every other key unread. Only the `sismatic` section is specified here.",
+  "type": "object",
+  "required": [
+    "sismatic"
+  ],
+  "properties": {
+    "sismatic": {
+      "description": "Sismatic's section: its own schema_version, and the SIS-capable (Extron SMP) devices it connects to, with groups over them.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/section"
+        }
+      ]
+    }
+  },
+  "additionalProperties": true,
+  "definitions": {
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version"
+      ],
+      "properties": {
+        "schema_version": {
+          "description": "The layout of this section. Sismatic reads exactly this version; other sections of the file version themselves.",
+          "const": 2
+        },
+        "defaults": {
+          "$ref": "#/definitions/defaults"
+        },
+        "devices": {
+          "description": "Every device. `id` and `host` are required; anything else not set here comes from `defaults`, then from the built-in default.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/device"
+          }
+        },
+        "groups": {
+          "description": "Names over existing devices, so a command can address several at once. Group ids share the device id namespace.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/group"
+          }
+        }
+      }
+    },
+    "defaults": {
+      "description": "Inherited by every device that does not set the key itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "description": "SIS-over-SSH port. Built-in default: 22023.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "username": {
+          "description": "SSH username. Must be set here or on every device.",
+          "type": "string"
+        },
+        "password": {
+          "description": "SSH password. Must be set here or on every device.",
+          "type": "string"
+        },
+        "connect_secs": {
+          "description": "Connect timeout in seconds. Built-in default: 5.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "exchange_secs": {
+          "description": "Per-exchange timeout in seconds. Built-in default: 3.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "eager": {
+          "description": "Connect at startup and keep the connection warm, rather than on the first command. Built-in default: false.",
+          "type": "boolean"
+        },
+        "sis_keepalive_secs": {
+          "description": "While eager and warm, re-issue `Q` this often to hold off the SMP's idle disconnect; 0 disables. Built-in default: 120.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "eager_retry_secs": {
+          "description": "While eager but cold, retry connecting this often; 0 disables. Built-in default: 30.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "cold_backoff_secs": {
+          "description": "After a failed dial, refuse new ones this long; 0 disables the gate. Built-in default: 30.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "disabled_fields": {
+          "description": "Fields this device is declared not to answer, by catalog name (aliases accepted). Never polled, refused on write. A device's own list replaces this one rather than adding to it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "auto_disable_after": {
+          "description": "Consecutive refusals of one field that take it out of the poll schedule; 0 disables. Built-in default: 2.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "self_heal_secs": {
+          "description": "Retry an auto-disabled field this often; 0 never retries. Built-in default: 0.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "host"
+      ],
+      "properties": {
+        "id": {
+          "description": "Unique across devices and groups; how every API call addresses this device.",
+          "type": "string"
+        },
+        "host": {
+          "description": "Hostname or IP address.",
+          "type": "string"
+        },
+        "port": {
+          "$ref": "#/definitions/defaults/properties/port"
+        },
+        "username": {
+          "$ref": "#/definitions/defaults/properties/username"
+        },
+        "password": {
+          "$ref": "#/definitions/defaults/properties/password"
+        },
+        "connect_secs": {
+          "$ref": "#/definitions/defaults/properties/connect_secs"
+        },
+        "exchange_secs": {
+          "$ref": "#/definitions/defaults/properties/exchange_secs"
+        },
+        "eager": {
+          "$ref": "#/definitions/defaults/properties/eager"
+        },
+        "sis_keepalive_secs": {
+          "$ref": "#/definitions/defaults/properties/sis_keepalive_secs"
+        },
+        "eager_retry_secs": {
+          "$ref": "#/definitions/defaults/properties/eager_retry_secs"
+        },
+        "cold_backoff_secs": {
+          "$ref": "#/definitions/defaults/properties/cold_backoff_secs"
+        },
+        "disabled_fields": {
+          "$ref": "#/definitions/defaults/properties/disabled_fields"
+        },
+        "auto_disable_after": {
+          "$ref": "#/definitions/defaults/properties/auto_disable_after"
+        },
+        "self_heal_secs": {
+          "$ref": "#/definitions/defaults/properties/self_heal_secs"
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "devices"
+      ],
+      "properties": {
+        "id": {
+          "description": "Unique across devices and groups.",
+          "type": "string"
+        },
+        "devices": {
+          "description": "Member device ids; each must name an entry in `devices`.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "barrier_timeout_secs": {
+          "description": "How long a group command waits for every member to be ready. Default: the slowest member's connect_secs + exchange_secs.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "barrier": {
+          "$ref": "#/definitions/barrier"
+        }
+      }
+    },
+    "barrier": {
+      "description": "What happens when the barrier times out: `fail_batch` fails every member (default); `dispatch_ready` runs the members that arrived.",
+      "type": "string",
+      "enum": [
+        "fail_batch",
+        "dispatch_ready"
+      ]
+    }
+  }
+}
