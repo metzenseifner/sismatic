@@ -158,6 +158,7 @@
           #   tests/fixtures/            integration test configs
           #   server_configuration.yaml  shipped config; a test checks it still loads
           #   container_*.yaml           image configs; `shipped_config_check` loads them
+          #   schemas/                   inventory JSON Schema (include_str! in devices/config.rs)
           # The http-ui frontend is excluded on purpose so UI edits cannot invalidate
           # `cargoArtifacts`; it reaches Rust only via `httpUi`. So is docs/, whose
           # TOML files (inputs of the guides' evidence) would otherwise pass
@@ -173,7 +174,8 @@
                 || (lib.hasInfix "/tests/fixtures/" path)
                 || (lib.hasSuffix "/server_configuration.yaml" path)
                 || (lib.hasSuffix "/container_configuration.yaml" path)
-                || (lib.hasSuffix "/container_devices.yaml" path)
+                || (lib.hasSuffix "/container_inventory.yaml" path)
+                || (lib.hasInfix "/schemas/" path)
               );
           };
 
@@ -414,13 +416,13 @@
           containerRef = "${containerRepo containerRegistries.${containerPrimaryRegistry}}:${version}";
 
           containerConfigFile = ./crates/sismatic-server/container_configuration.yaml;
-          containerDevicesFile = ./crates/sismatic-server/container_devices.yaml;
+          containerInventoryFile = ./crates/sismatic-server/container_inventory.yaml;
 
           # Shipped under /etc/sismatic. Committed in the crate so
           # `shipped_config_check` loads both in `cargo test`.
           containerEtc = pkgs.runCommand "sismatic-container-etc" { } ''
             install -Dm444 ${containerConfigFile} "$out/etc/sismatic/configuration.yaml"
-            install -Dm444 ${containerDevicesFile} "$out/etc/sismatic/devices.yaml"
+            install -Dm444 ${containerInventoryFile} "$out/etc/sismatic/inventory.yaml"
           '';
 
           containerImage = pkgs.dockerTools.buildLayeredImage {
@@ -539,7 +541,7 @@
                 # owns them. Mounting this ConfigMap over /etc/sismatic replaces
                 # both.
                 #
-                # devices.yaml carries credentials for any real fleet, so
+                # inventory.yaml carries credentials for any real fleet, so
                 # anything past a lab belongs in a Secret with the same two keys
                 # and a `secret:` volume in place of the `configMap:` one below.
                 apiVersion: v1
@@ -553,9 +555,9 @@
                 EOF
                   sed 's/^/    /' ${containerConfigFile}
                   cat <<'EOF'
-                  devices.yaml: |
+                  inventory.yaml: |
                 EOF
-                  sed 's/^/    /' ${containerDevicesFile}
+                  sed 's/^/    /' ${containerInventoryFile}
                 } > "$out/configmap.yaml"
 
                 # All commented out: a set variable would override configuration.yaml.
@@ -1149,6 +1151,35 @@
                 '';
           };
 
+          # `nix run .#update-inventory-schema`: regenerate the current layout's
+          # crates/sismatic-core/schemas/inventory.v<N>.schema.json from the
+          # types the loader reads with, in the checkout it is run from. An app
+          # rather than a package because its whole point is to write into the
+          # working tree, which a derivation cannot. It is the freshness test
+          # with UPDATE_SCHEMA set, so it writes exactly what that test checks,
+          # and it refuses to touch an older layout's file, which is frozen.
+          # cmake + perl are for aws-lc-sys, which core's test build links.
+          update-inventory-schema = pkgs.writeShellApplication {
+            name = "sismatic-update-inventory-schema";
+            runtimeInputs = [
+              (rustToolchain pkgs)
+              pkgs.cmake
+              pkgs.perl
+              pkgs.git
+            ];
+            text = ''
+              root=$(git rev-parse --show-toplevel)
+              cd "$root"
+              UPDATE_SCHEMA=1 cargo test -p sismatic-core --lib published_schema
+              # What changed, so a no-op run is visibly one.
+              if git diff --quiet -- crates/sismatic-core/schemas; then
+                echo "inventory schemas: already up to date"
+              else
+                git diff --stat -- crates/sismatic-core/schemas
+              fi
+            '';
+          };
+
           # `nix run .#build-sdist` — the source distribution for the release.
           build-sdist = pkgs.writeShellApplication {
             name = "sismatic-build-sdist";
@@ -1690,6 +1721,53 @@
               '';
               pkgs.runCommand "internal-dep-versions-ok" { } "touch $out";
 
+            # Every inventory the repository ships validates against the published
+            # schema, checked by a validator that is not ours. The Rust tests hold
+            # the schema's key sets to the serde types; this holds the files to
+            # the schema, so a shipped example cannot drift from either.
+            inventory-schema =
+              pkgs.runCommand "inventory-schema-ok"
+                { nativeBuildInputs = [ pkgs.check-jsonschema ]; }
+                ''
+                  # The schema is 2020-12 but promises to mean the same to a
+                  # draft-07 validator (yaml-language-server is one), so every
+                  # case runs under both: once as published, once relabeled.
+                  v2=${./crates/sismatic-core/schemas/inventory.v2.schema.json}
+                  sed 's#https://json-schema.org/draft/2020-12/schema#http://json-schema.org/draft-07/schema\##' \
+                    "$v2" > draft07.json
+                  grep -q draft-07 draft07.json
+
+                  for schema in "$v2" draft07.json; do
+                    check-jsonschema --schemafile "$schema" \
+                      ${./crates/sismatic-core/tests/fixtures/demo_inventory.yaml} \
+                      ${./crates/sismatic-server/inventory.yaml} \
+                      ${./crates/sismatic-server/container_inventory.yaml} \
+                      ${./crates/sismatic-server/tests/fixtures/inventory.toml} \
+                      ${./crates/sismatic-python-sdk/docs/examples/inventory.yaml} \
+                      ${./crates/sismatic-python-sdk/docs/examples/inventory.toml}
+                  done
+
+                  # And each refuses what the loader refuses.
+                  mkdir bad
+                  printf 'sismatic:\n  devices: []\n' > bad/no-version.yaml
+                  printf 'sismatic:\n  schema_version: 3\n' > bad/wrong-version.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  device_list: []\n' > bad/unknown-key.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  devices:\n    - { id: a, hostname: h }\n' > bad/device-typo.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  defaults: { port: 70000 }\n' > bad/port-range.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  groups:\n    - { id: g, devices: [] }\n' > bad/empty-group.yaml
+                  printf 'sismatic:\n  schema_version: 2\n  groups:\n    - { id: g, devices: [a], barrier: failed }\n' > bad/barrier.yaml
+                  printf 'devices:\n  - { id: a, host: h }\n' > bad/pre-v2.yaml
+                  for schema in "$v2" draft07.json; do
+                    for case in bad/*.yaml; do
+                      if check-jsonschema --schemafile "$schema" "$case" > /dev/null; then
+                        echo "$schema accepts $case, which the loader refuses" >&2
+                        exit 1
+                      fi
+                    done
+                  done
+                  touch $out
+                '';
+
             # The workspace's architecture, declared in Cargo.toml under
             # [workspace.metadata.architecture]: which kind of crate may depend on
             # which, what must stay unreachable, the stable-dependencies principle,
@@ -1815,6 +1893,12 @@
             build-sdist = {
               type = "app";
               program = pkgs.lib.getExe build-sdist;
+            };
+            # Writes into the working tree: run it after changing the types an
+            # inventory layout is read with, then commit the schema it updates.
+            update-inventory-schema = {
+              type = "app";
+              program = pkgs.lib.getExe update-inventory-schema;
             };
             # `nix run .#docs [-- serve]` builds/serves the API doc site.
             docs = {

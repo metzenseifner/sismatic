@@ -1,6 +1,6 @@
 //! Command-line front-end over [`sismatic_core`].
 //!
-//! Loads a device pool from a `devices.toml` and runs one instruction against a
+//! Loads a device pool from an `inventory.toml` and runs one instruction against a
 //! named device, printing the decoded value. This is a thin adapter: all the
 //! protocol and connection logic lives in the core crate.
 
@@ -27,8 +27,8 @@ use sismatic_core::protocol::instructions::register::Register;
     about = "Drive Extron SIS devices over SSH"
 )]
 struct Cli {
-    /// Path to the devices.toml describing the device pool.
-    #[arg(short, long, default_value = "devices.toml", global = true)]
+    /// Path to the inventory.toml describing the device pool.
+    #[arg(short, long, default_value = "inventory.toml", global = true)]
     config: PathBuf,
 
     #[command(subcommand)]

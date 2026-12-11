@@ -365,7 +365,7 @@ pub async fn export_config(
         .insert_header((
             "Content-Disposition",
             format!(
-                "attachment; filename=\"devices.{}\"",
+                "attachment; filename=\"inventory.{}\"",
                 query.format.extension()
             ),
         ))

@@ -53,8 +53,8 @@ store:
 # this one is written as YAML and reads back through the same loader. The two
 # need not match: a TOML devices file and a YAML runtime file is fine.
 inventory:
-  config_path: devices.toml
-  runtime_config_path: devices.runtime.state.yaml
+  config_path: inventory.toml
+  runtime_config_path: inventory.runtime.state.yaml
 
 http:
   host: 0.0.0.0

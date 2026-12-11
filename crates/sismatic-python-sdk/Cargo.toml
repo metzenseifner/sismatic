@@ -22,9 +22,11 @@ pyo3 = { workspace = true, optional = true }
 # Routes russh's `log` output (SSH handshake + auth negotiation) to Python's
 # `logging` so connection failures can be debugged from the Python side.
 pyo3-log = { workspace = true, optional = true }
-# Deserializes an already-parsed Python object into `RawConfig` for
+# Deserializes an already-parsed Python object, an inventory, for
 # `Sis.from_config`, the bring-your-own-parser entry point.
 pythonize = { workspace = true, optional = true }
+# Names `DeserializeOwned` for the `InventorySource` that wraps that object.
+serde = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
 # Renders a recording event's unattested `extra` keys to JSON text, matching
 # what the HTTP DTO carries so both client surfaces state one rule.
@@ -38,6 +40,7 @@ python = [
   "dep:pyo3",
   "dep:pyo3-log",
   "dep:pythonize",
+  "dep:serde",
   "dep:tokio",
   "sismatic-core/ssh",
   "sismatic-core/toml",

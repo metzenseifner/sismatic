@@ -1,0 +1,33 @@
+#:schema https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json
+[sismatic]
+schema_version = 2
+
+[sismatic.defaults]
+username = "joe"
+password = "schmoe"
+eager = true
+sis_keepalive_secs = 120
+eager_retry_secs = 30
+
+[[sismatic.devices]]
+id = "Hall A"
+host = "10.0.150.1"
+
+[[sismatic.devices]]
+id = "Hall B"
+host = "10.0.150.2"
+
+[[sismatic.devices]]
+id = "Atrium"
+host = "10.0.150.3"
+
+# Address both halls as one: a command sent to "Halls" reaches each member.
+[[sismatic.groups]]
+id = "Halls"
+devices = ["Hall A", "Hall B"]
+
+# Not sismatic's: another consumer's section of the same inventory, skipped
+# unread.
+[[projectors]]
+name = "Hall A beamer"
+ip = "10.0.150.90"

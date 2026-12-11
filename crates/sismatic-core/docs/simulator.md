@@ -11,7 +11,7 @@ Two binaries, both behind `--features simulator`:
 | | |
 | --- | --- |
 | `simulated-device` | **one** SMP, configured from a YAML file and the command line |
-| `simulated-fleet` | **a building** — one SMP per device in a `devices.yaml`, from one process |
+| `simulated-fleet` | **a building** — one SMP per device in an `inventory.yaml`, from one process |
 
 ```console
 $ cargo build -p sismatic-core --features simulator --bins
@@ -199,12 +199,12 @@ test. That mechanism is the whole reason the licence is modelled at all.
 
 ## A building
 
-`simulated-fleet` takes the same `devices.yaml` the server does and serves a
+`simulated-fleet` takes the same `inventory.yaml` the server does and serves a
 simulated SMP for every device in it, in one process:
 
 ```console
-$ simulated-fleet /etc/sismatic/devices.yaml --host 127.0.0.1 --port-base 2401
-simulated fleet from /etc/sismatic/devices.yaml
+$ simulated-fleet /etc/sismatic/inventory.yaml --host 127.0.0.1 --port-base 2401
+simulated fleet from /etc/sismatic/inventory.yaml
   3 unit(s), 1 group(s), listening; device template <built-in>, replies on stderr
   passwords masked — pass --show-credentials to print them
 
@@ -243,7 +243,7 @@ failure it produced would be a fleet that simulates a document nobody wrote.
 | `--port-base N` | assign ports from `N` upward, in document order |
 
 Neither is on by default, so a bare run binds the fleet exactly as the document
-describes it — which works only where those addresses are local. A real devices file
+describes it — which works only where those addresses are local. A real inventory
 names the recorders' own addresses, so `--host 127.0.0.1` is what makes somebody
 else's fleet servable here.
 
@@ -267,7 +267,7 @@ Both programs place devices through one function,
 same pair of values put every device in the same place on both sides:
 
 ```console
-$ simulated-fleet devices.yaml --host 127.0.0.1 --port-base 2401
+$ simulated-fleet inventory.yaml --host 127.0.0.1 --port-base 2401
 $ sismatic-server -c configuration.yaml --device-host 127.0.0.1 --device-port-base 2401
 ```
 
@@ -287,7 +287,7 @@ Three things differ, and each is deliberate:
 
 ### What crosses over from the inventory, and what does not
 
-A devices file describes how a *server* should talk to recorders. Most of it is
+An inventory describes how a *server* should talk to recorders. Most of it is
 therefore client-side policy with no device-side meaning, and is read only to be
 reported:
 
@@ -297,7 +297,7 @@ reported:
 | `username`, `password` | the credentials the unit accepts |
 | `disabled_fields` | the unit's refusal set — the operator's claim about a recorder, made true of the simulated one |
 | `host`, `port` | reported as `declared`, and overridden by the flags above |
-| `eager`, `sis_keepalive_secs`, `eager_retry_secs`, `connect_secs`, `exchange_secs`, `cold_backoff_secs`, `auto_disable_after`, `self_heal_secs` | **nothing.** A real SMP has no idea how often you intend to poll it. These matter in the devices file you point the *server* at |
+| `eager`, `sis_keepalive_secs`, `eager_retry_secs`, `connect_secs`, `exchange_secs`, `cold_backoff_secs`, `auto_disable_after`, `self_heal_secs` | **nothing.** A real SMP has no idea how often you intend to poll it. These matter in the inventory you point the *server* at |
 | `groups` | reported, not simulated. A group is a name the server keeps over devices, not something the hardware knows about |
 
 The `disabled_fields` derivation is the one worth knowing about: point a server at
@@ -339,7 +339,7 @@ the contract:
 | which units exist | the inventory | one per `devices:` entry |
 | where a unit listens | the inventory, then `--host` / `--port-base` | |
 | `UNIT_NAME`, `SYSTEMNAME` | the **inventory**, from `id` | beats the template, which does not know the room names |
-| credentials | the **inventory** | beats the template: the server has to be able to log in with what its own devices file says |
+| credentials | the **inventory** | beats the template: the server has to be able to log in with what its own inventory says |
 | every other field's value | the **template** in force | the ladder above |
 | the licence | the **template**, unless `--licensed-streams` is given | that flag is fleet-wide and beats every template |
 | refusals by name | the inventory's `disabled_fields` when non-empty, else the template's `unlicensed_fields` | replacement, not merge — see below |
@@ -364,7 +364,7 @@ name them in one place, not one each.
 This is what `--device-config-for` is for. A base unit beside fully-loaded ones:
 
 ```console
-$ simulated-fleet devices.yaml --port-base 2701 \
+$ simulated-fleet inventory.yaml --port-base 2701 \
     --device-config-for annex-7=./base-unit.yaml
 ```
 
@@ -424,7 +424,7 @@ capped so a warning cannot bury the report that follows it.
 | `--show-credentials` | print each unit's password |
 | `--stdout` | answer on stdout rather than the extended-data stream real hardware uses |
 
-The input is a real devices file, so its credentials are real, and a report that
+The input is a real inventory, so its credentials are real, and a report that
 printed them unasked would put them in terminal scrollback, CI logs and screenshots
 for everyone who ever ran this. Passwords are therefore masked unless
 `--show-credentials` is given; usernames are not, being no secret and needed to read
@@ -433,7 +433,7 @@ exactly the credentials the document gives them either way.
 
 In JSON the masked form is `password: null`. The key stays, so the shape does not
 change with the flag, but it is `null` rather than a plausible placeholder, because
-a consumer that piped `[REDACTED]` into a generated devices file would get a fleet
+a consumer that piped `[REDACTED]` into a generated inventory would get a fleet
 nothing can log in to. A top-level `credentials` field says `"masked"` or `"shown"`,
 so a script can assert before it trusts the field.
 
@@ -442,11 +442,11 @@ Logs go to stderr, deliberately, so `--json` leaves stdout a clean document.
 ### Closing the loop
 
 The report carries each unit's `declared` and `listening` address side by side, so
-the devices file that points a server at the *simulated* fleet can be generated from
+the inventory that points a server at the *simulated* fleet can be generated from
 the one that describes the real one:
 
 ```console
-$ simulated-fleet devices.yaml --host 127.0.0.1 --port-base 2401 --dry-run --json \
+$ simulated-fleet inventory.yaml --host 127.0.0.1 --port-base 2401 --dry-run --json \
   | jq -r '.units[] | "  - id: \(.id)\n    host: \(.listening.host)\n    port: \(.listening.port)"'
 ```
 
@@ -455,13 +455,13 @@ That emits no secret, and a generated file can inherit the credentials from its 
 
 ---
 
-## Two files, one name
+## Two kinds of file
 
-This crate ships both schemas, and they are easy to swap:
+This crate ships both kinds of file, and they are easy to swap:
 
 | | |
 | --- | --- |
-| the **positional** argument | a *devices file* — the inventory. `devices:`, each with an `id` and a `host`. Which recorders exist |
+| the **positional** argument | an *inventory*: a `sismatic:` section with `schema_version: 2` and `devices`, each with an `id` and a `host`. Which recorders exist |
 | `--device-config`, `--device-config-for` | a *device template* — one SMP's field table. `fields:`, plus its licence block. What one recorder answers |
 
 Passing one where the other belongs is caught in both directions, and the error says
@@ -469,26 +469,26 @@ which kind of file it got rather than listing the keys it wanted:
 
 ```console
 $ simulated-fleet crates/sismatic-core/tests/fixtures/device.yaml
-... unknown field `username`, expected one of defaults, device, devices, group, groups
+... parsing inventory: missing the `sismatic` section. Schema: https://…/inventory.v2.schema.json
 
-this looks like a *device template*, not a devices file — the two schemas share a name and this crate ships both.
-  a devices file lists the recorders that exist: `devices:`, each with an `id` and a `host`.
+this looks like a *device template*, not an inventory — this crate ships both kinds of file.
+  an inventory lists the recorders that exist: a `sismatic:` section with `schema_version: 2` and `devices`, each with an `id` and a `host`.
   a device template is one SMP's field table: `fields:`, plus its licence block.
 
   to serve a fleet *using* this template:
-    simulated-fleet <devices.yaml> --device-config crates/sismatic-core/tests/fixtures/device.yaml
+    simulated-fleet <inventory.yaml> --device-config crates/sismatic-core/tests/fixtures/device.yaml
 ```
 
 ## Two failures it answers rather than merely reports
 
-Binding a real fleet as-written fails, because a devices file names the recorders'
+Binding a real fleet as-written fails, because an inventory names the recorders'
 own addresses and those are not local interfaces — the error says so and names
 `--host`. And flattening a real fleet onto one host collides, because every recorder
 sits on the same standard port; that is caught *before* the first bind, as one
 finding rather than one per unit:
 
 ```console
-$ simulated-fleet devices.yaml --host 127.0.0.1
+$ simulated-fleet inventory.yaml --host 127.0.0.1
 1 address(es) would be bound more than once:
   127.0.0.1:22023  <-  Hall A, Hall B, Hall C
   pass --port-base to lay the fleet out on consecutive ports, or --port-base 0 to let the kernel choose
@@ -519,12 +519,12 @@ secret is an `Option` that one function fills.
 ## Pointing a server at a simulated fleet
 
 A fleet is only half the picture; the point is to run the real server against it.
-Write the server a devices file naming the simulated addresses (or generate it, as
+Write the server an inventory naming the simulated addresses (or generate it, as
 above), and a configuration:
 
 ```yaml
 inventory:
-  config_path: devices.yaml
+  config_path: inventory.yaml
 
 # The poll schedule. A field is polled on its own interval, so the one worth
 # watching can be watched closely while the forty nobody is watching stay cheap.
@@ -579,8 +579,8 @@ see what the fleet can now be asked.
 | --- | --- |
 | `cannot bind 10.0.150.1:22023` | the document's addresses are the real recorders'. Pass `--host 127.0.0.1` |
 | `N address(es) would be bound more than once` | every recorder is on the standard port. Pass `--port-base` |
-| `unknown field 'username', expected one of defaults, device, devices…` | that is a device template, not a devices file. See *Two files, one name* |
-| `cannot read device template …: missing field 'fields'` | the inverse: a devices file passed to `--device-config` |
+| ``missing the `sismatic` section`` on a file with `fields:` | that is a device template, not an inventory (the error says so). See *Two kinds of file* |
+| `cannot read device template …: missing field 'fields'` | the inverse: an inventory passed to `--device-config` |
 | `--device-config-for names 'x', which is not a device in …` | the id must match the inventory; the error lists the ones that do |
 | every unit answers the same `MAC_ADDRESS` / `IDENTIFIER` | they share the built-in template. Give the ones that matter a `--device-config-for` |
 | `SSH_PORT` is 22023, not the port it is on | that field is what the device reports about itself, not where this program bound it |

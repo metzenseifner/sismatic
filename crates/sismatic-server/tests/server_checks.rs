@@ -54,7 +54,7 @@ fn fixture(name: &str) -> PathBuf {
 fn inventory_config_path_resolves_next_to_the_config_file_and_loads() {
     let cfg = get_configuration(fixture("configuration.yaml")).expect("reading fixture config");
 
-    assert_eq!(cfg.inventory.config_path, fixture("devices.toml"));
+    assert_eq!(cfg.inventory.config_path, fixture("inventory.toml"));
 
     let devices = config::load(&cfg.inventory.config_path).expect("loading the devices it names");
     let ids: Vec<&str> = devices.devices.iter().map(|d| d.id.as_str()).collect();
@@ -81,7 +81,7 @@ fn inventory_config_path_resolves_next_to_the_config_file_and_loads() {
 /// test states the base directly and so cannot notice if the wiring stopped
 /// passing one.
 ///
-/// Anchored there and not beside `devices.toml` by coincidence — they sit in the
+/// Anchored there and not beside `inventory.toml` by coincidence — they sit in the
 /// same directory here because the fixture writes them that way, which is what
 /// an operator would do.
 #[test]
@@ -90,7 +90,7 @@ fn runtime_config_path_resolves_next_to_the_config_file() {
 
     assert_eq!(
         cfg.inventory.runtime_config_path,
-        Some(fixture("devices.runtime.state.yaml")),
+        Some(fixture("inventory.runtime.state.yaml")),
         "a relative state path belongs to the config file's directory"
     );
 }
@@ -212,7 +212,7 @@ fn the_environment_layers_over_a_config_read_from_disk() {
     // environment, and a test that mutated it could change another's result.
     let vars = [
         ("SISMATIC_SERVER__HTTP__PORT", "1234"),
-        ("SISMATIC_SERVER__INVENTORY__CONFIG_PATH", "devices.toml"),
+        ("SISMATIC_SERVER__INVENTORY__CONFIG_PATH", "inventory.toml"),
         // In the namespace but not in the document: it named the file, and the
         // file has already been chosen. Dropped rather than rejected.
         (CONFIG_PATH_ENV, "/should/be/ignored.yaml"),
@@ -234,7 +234,7 @@ fn the_environment_layers_over_a_config_read_from_disk() {
     );
     assert_eq!(
         cfg.inventory.config_path,
-        fixture("devices.toml"),
+        fixture("inventory.toml"),
         "a relative path from the environment anchors to the config's directory"
     );
     // ...and the sections the environment said nothing about are untouched.

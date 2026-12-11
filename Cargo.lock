@@ -3221,6 +3221,7 @@ dependencies = [
  "tracing",
  "tracing-bunyan-formatter",
  "tracing-subscriber",
+ "utoipa",
  "uuid",
  "winnow 1.0.4",
 ]
@@ -3265,6 +3266,7 @@ dependencies = [
  "pyo3",
  "pyo3-log",
  "pythonize",
+ "serde",
  "serde_json",
  "sismatic-core",
  "tokio",

@@ -229,7 +229,7 @@ async fn exporting_serves_the_document_with_a_loadable_filename() {
             .expect("a filename")
             .to_str()
             .expect("text")
-            .contains("devices.toml"),
+            .contains("inventory.toml"),
         "the default format is TOML, and the name has to carry the extension"
     );
     assert!(response.text().await.expect("body").contains("Toml"));

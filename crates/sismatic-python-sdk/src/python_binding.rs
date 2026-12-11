@@ -1,6 +1,6 @@
 //! The blocking Python facade.
 //!
-//! Python callers see one class, [`Sismatic`], built from a `devices.toml`. It owns a
+//! Python callers see one class, [`Sismatic`], built from an `inventory.toml`. It owns a
 //! tokio runtime and the device [`Registry`] (over the real SSH connector), and
 //! exposes plain blocking methods: name an instruction as a string, name the
 //! target device, get a native Python value back. The async machinery and the
@@ -25,7 +25,7 @@ use pyo3::types::PyDict;
 use pythonize::depythonize;
 use tokio::runtime::Runtime;
 
-use sismatic_core::devices::config::{RawConfig, Resolved, resolve_config};
+use sismatic_core::devices::config::{InventorySource, Resolved, read_section, resolve_config};
 use sismatic_core::devices::registry::{Registry, Target};
 use sismatic_core::devices::sis_keepalive::SisKeepalive;
 use sismatic_core::devices::transport::ssh::RusshConnector;
@@ -34,6 +34,19 @@ use sismatic_core::protocol::instructions::Instruction;
 use sismatic_core::protocol::instructions::commands::Command;
 use sismatic_core::protocol::instructions::query::Query;
 use sismatic_core::protocol::instructions::register::Register;
+
+/// An inventory handed over as a Python object, deserialized as often as
+/// `read_section` needs: once for its section's `schema_version`, once more
+/// with the layout that version names.
+struct PyInventory<'a, 'py>(&'a Bound<'py, PyAny>);
+
+impl InventorySource for PyInventory<'_, '_> {
+    type Error = pythonize::PythonizeError;
+
+    fn deserialize<T: serde::de::DeserializeOwned>(&self) -> Result<T, Self::Error> {
+        depythonize(self.0)
+    }
+}
 
 /// A pool of Extron devices, addressable from Python by id.
 ///
@@ -150,17 +163,19 @@ impl Sismatic {
         Self::build(py, resolved)
     }
 
-    /// Build a session from an already-parsed mapping shaped like the config
-    /// file — a `defaults` table plus a `device` list. Parse the bytes with any
-    /// library you like (INI, XML, a database row, environment variables) and
-    /// hand the resulting `dict` here; it is deserialized into the core's
-    /// `RawConfig` and resolved through the same format-agnostic `resolve_config`
-    /// every file loader ends in. Connection behavior matches
-    /// [`from_file`](Self::from_file).
+    /// Build a session from an already-parsed mapping shaped like an inventory
+    /// file — a `sismatic` section holding `schema_version: 2`, `defaults`,
+    /// `devices` and `groups`; any other top-level key is another consumer's and
+    /// is ignored. Parse the bytes with any library you like (INI, XML, a
+    /// database row, environment variables) and hand the resulting `dict` here;
+    /// its section is read with the same `read_section` every file loader
+    /// uses, in whichever layout its `schema_version` names, and resolved
+    /// through the same format-agnostic `resolve_config`. Connection behavior
+    /// matches [`from_file`](Self::from_file).
     #[staticmethod]
     fn from_config(py: Python<'_>, config: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
-        let raw: RawConfig =
-            depythonize(config).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let raw =
+            read_section(&PyInventory(config)).map_err(|e| PyValueError::new_err(e.to_string()))?;
         let resolved = resolve_config(raw).map_err(|e| PyValueError::new_err(e.to_string()))?;
         Self::build(py, resolved)
     }

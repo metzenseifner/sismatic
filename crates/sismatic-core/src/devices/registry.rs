@@ -1,6 +1,6 @@
 //! The set of known devices and groups, keyed by id.
 //!
-//! A [`Registry`] is built once from a `devices.toml` and a shared
+//! A [`Registry`] is built once from an `inventory.toml` and a shared
 //! [`Connector`], and hands out `Arc<Device>` (or `Arc<DeviceGroup>`) by id.
 //! Because every lookup of the same id returns the same [`Device`], callers
 //! transparently share that device's one warm connection — the registry is the

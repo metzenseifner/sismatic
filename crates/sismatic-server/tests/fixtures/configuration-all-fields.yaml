@@ -2,7 +2,7 @@
 # when it wants everything core can query and never wants to edit this list
 # again. The quotes around `*` are required: a bare `*` opens a YAML alias.
 inventory:
-  config_path: devices.toml
+  config_path: inventory.toml
 
 sync:
   interval_secs: 300

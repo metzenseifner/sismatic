@@ -23,14 +23,14 @@ three registries without conversion, so the digests agree.
 | User | `65532:65532`, non-root |
 | Port | `8080` |
 | Config | `/etc/sismatic/configuration.yaml`, named by `SISMATIC_SERVER__CONFIG` |
-| Fleet | `/etc/sismatic/devices.yaml`, empty as shipped |
+| Fleet | `/etc/sismatic/inventory.yaml`, empty as shipped |
 | Health | `GET /health_check` |
 | Writable paths | none required |
 
 There is no base image. The content is the statically linked musl binary, two
 config files and an `/etc/passwd` — no shell, no package manager, no CA bundle,
 because nothing in the server opens an outbound TLS connection (devices are
-reached over SSH, and their host keys come from the devices file). A
+reached over SSH, and their host keys come from the inventory). A
 `kubectl exec` into the pod finds nothing to run.
 
 ## Generating the manifests
@@ -71,7 +71,7 @@ default. Raise them together.
 
 ### The fleet carries credentials
 
-`devices.yaml` holds the username and password for each device, necessarily —
+`inventory.yaml` holds the username and password for each device, necessarily —
 the server cannot poll a device it cannot authenticate to. The generated
 `configmap.yaml` puts it in a ConfigMap because the shipped fleet is empty.
 Anything past a lab belongs in a Secret with the same two keys and a `secret:`
@@ -117,7 +117,7 @@ from the server's config type, so neither can fall behind the binary.
 ## Persisting a fleet edited through the API
 
 `inventory.runtime_config_path` is unset by default, and that default is
-load-bearing: with nothing persisted, the mounted devices file is
+load-bearing: with nothing persisted, the mounted inventory is
 unambiguously authoritative and a restarted pod returns to exactly what it
 says — which is what a declarative deployment already expects of every file it
 mounts.
@@ -125,14 +125,14 @@ mounts.
 Setting it makes a fleet edited through `/v1/inventory` survive a restart, and
 in a cluster that needs more than the key. The path has to land on a volume
 that outlives the pod, or the state it exists to preserve is lost on the next
-reschedule while still shadowing the devices file at startup. The server warns
+reschedule while still shadowing the inventory at startup. The server warns
 on every startup that loads from it, naming both paths, and
 `POST /v1/inventory/reset` makes the file authoritative again.
 
 ```yaml
 env:
   - name: SISMATIC_SERVER__INVENTORY__RUNTIME_CONFIG_PATH
-    value: /var/lib/sismatic/devices.state.yaml
+    value: /var/lib/sismatic/inventory.state.yaml
 volumeMounts:
   - name: state
     mountPath: /var/lib/sismatic

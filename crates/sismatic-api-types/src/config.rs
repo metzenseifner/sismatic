@@ -94,7 +94,7 @@ pub struct InventorySettings {
     /// reaches the fleet through `POST /v1/inventory/config/reset`, which
     /// re-reads it and adopts it wholesale — and the `/v1/inventory` scope can
     /// change the fleet without touching the file at all.
-    #[cfg_attr(feature = "openapi", schema(example = "/etc/sismatic/devices.toml"))]
+    #[cfg_attr(feature = "openapi", schema(example = "/etc/sismatic/inventory.toml"))]
     pub config_path: String,
     /// Where runtime changes to the fleet are persisted, or `null` when they are
     /// not.
@@ -110,7 +110,7 @@ pub struct InventorySettings {
     /// not take" has an answer a caller can fetch.
     #[cfg_attr(
         feature = "openapi",
-        schema(example = "/var/lib/sismatic/devices.state.toml")
+        schema(example = "/var/lib/sismatic/inventory.state.toml")
     )]
     pub runtime_config_path: Option<String>,
 }
@@ -360,7 +360,7 @@ mod tests {
                 port: 8080,
             },
             inventory: InventorySettings {
-                config_path: "/etc/sismatic/devices.toml".to_owned(),
+                config_path: "/etc/sismatic/inventory.toml".to_owned(),
                 runtime_config_path: None,
             },
         }
