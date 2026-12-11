@@ -1151,6 +1151,35 @@
                 '';
           };
 
+          # `nix run .#update-inventory-schema`: regenerate the current layout's
+          # crates/sismatic-core/schemas/inventory.v<N>.schema.json from the
+          # types the loader reads with, in the checkout it is run from. An app
+          # rather than a package because its whole point is to write into the
+          # working tree, which a derivation cannot. It is the freshness test
+          # with UPDATE_SCHEMA set, so it writes exactly what that test checks,
+          # and it refuses to touch an older layout's file, which is frozen.
+          # cmake + perl are for aws-lc-sys, which core's test build links.
+          update-inventory-schema = pkgs.writeShellApplication {
+            name = "sismatic-update-inventory-schema";
+            runtimeInputs = [
+              (rustToolchain pkgs)
+              pkgs.cmake
+              pkgs.perl
+              pkgs.git
+            ];
+            text = ''
+              root=$(git rev-parse --show-toplevel)
+              cd "$root"
+              UPDATE_SCHEMA=1 cargo test -p sismatic-core --lib published_schema
+              # What changed, so a no-op run is visibly one.
+              if git diff --quiet -- crates/sismatic-core/schemas; then
+                echo "inventory schemas: already up to date"
+              else
+                git diff --stat -- crates/sismatic-core/schemas
+              fi
+            '';
+          };
+
           # `nix run .#build-sdist` — the source distribution for the release.
           build-sdist = pkgs.writeShellApplication {
             name = "sismatic-build-sdist";
@@ -1864,6 +1893,12 @@
             build-sdist = {
               type = "app";
               program = pkgs.lib.getExe build-sdist;
+            };
+            # Writes into the working tree: run it after changing the types an
+            # inventory layout is read with, then commit the schema it updates.
+            update-inventory-schema = {
+              type = "app";
+              program = pkgs.lib.getExe update-inventory-schema;
             };
             # `nix run .#docs [-- serve]` builds/serves the API doc site.
             docs = {

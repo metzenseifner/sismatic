@@ -631,8 +631,9 @@ The schema is JSON Schema 2020-12. It uses only constructs that draft-07
 validators treat the same way, so editors that predate 2020-12 validate with it
 too. It is generated from the Rust types the loader reads with, not written by
 hand, so the two cannot disagree. After changing those types, regenerate it with
-`UPDATE_SCHEMA=1 cargo test -p sismatic-core --lib published_schema`; the test
-fails until the committed file matches. A layout's schema is frozen once it has
+`nix run .#update-inventory-schema` (or, without Nix,
+`UPDATE_SCHEMA=1 cargo test -p sismatic-core --lib published_schema`) and commit
+the result; the test fails until the committed file matches. A layout's schema is frozen once it has
 shipped: the test refuses to regenerate an older layout's file, and explains how
 to keep that layout's types unchanged instead.
 
