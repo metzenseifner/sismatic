@@ -17,7 +17,7 @@ members = [
 
 # Shared across every member so a version/edition/license bump happens once.
 [workspace.package]
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 license = "ECL-2.0"
 
@@ -51,15 +51,15 @@ license = "ECL-2.0"
 # releases, so `sismatic-api-types` sat at 0.2.19 against a 0.2.20 workspace,
 # and cargo's caret rule hid it until the next release broke. And do not drop
 # the `version` again — that is the failure above.
-sismatic-api-types = { path = "crates/sismatic-api-types", version = "1" }
-sismatic-catalog-macros = { path = "crates/sismatic-catalog-macros", version = "1" }
-sismatic-core = { path = "crates/sismatic-core", version = "1" }
-sismatic-http-api = { path = "crates/sismatic-http-api", version = "1" }
-sismatic-intent-relay = { path = "crates/sismatic-intent-relay", version = "1" }
-sismatic-store = { path = "crates/sismatic-store", version = "1" }
-sismatic-store-memory = { path = "crates/sismatic-store-memory", version = "1" }
-sismatic-sync = { path = "crates/sismatic-sync", version = "1" }
-sismatic-translate = { path = "crates/sismatic-translate", version = "1" }
+sismatic-api-types = { path = "crates/sismatic-api-types", version = "2" }
+sismatic-catalog-macros = { path = "crates/sismatic-catalog-macros", version = "2" }
+sismatic-core = { path = "crates/sismatic-core", version = "2" }
+sismatic-http-api = { path = "crates/sismatic-http-api", version = "2" }
+sismatic-intent-relay = { path = "crates/sismatic-intent-relay", version = "2" }
+sismatic-store = { path = "crates/sismatic-store", version = "2" }
+sismatic-store-memory = { path = "crates/sismatic-store-memory", version = "2" }
+sismatic-sync = { path = "crates/sismatic-sync", version = "2" }
+sismatic-translate = { path = "crates/sismatic-translate", version = "2" }
 
 # Shared third-party
 # The read side's HTTP framework. `default-features = false` drops the response
