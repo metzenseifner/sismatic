@@ -85,6 +85,12 @@ Three layers, most specific first, and every one of them optional:
 2. the mounted `configuration.yaml`,
 3. the binary's built-in defaults.
 
+A mounted `configuration.yaml` must state `schema_version: 2`, the one key
+the document requires. The file the image ships does; a ConfigMap that
+replaces it has to as well, and the environment cannot supply it. Without it
+the server refuses to start, and `POST /v1/config/reload` answers `409` with
+`code: unsupported_schema_version`.
+
 The environment wins at any key it names and is silent at every key it does
 not, so a Deployment can override one setting without restating the document.
 

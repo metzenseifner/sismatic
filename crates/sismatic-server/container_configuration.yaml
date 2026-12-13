@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-server/schemas/configuration.v2.schema.json
 # The server config baked into the container image, and the whole of it.
 #
 # Deliberately almost empty, which is the opposite of the sibling
@@ -21,6 +22,9 @@
 # itself. Mounting a ConfigMap over /etc/sismatic/configuration.yaml replaces
 # this file wholesale, which is the other way to configure the image; the
 # environment wins over whichever file is in place.
+
+# The layout of this document. Required, and the only required key.
+schema_version: 2
 
 # The one setting a container genuinely must override.
 #

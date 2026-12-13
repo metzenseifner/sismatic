@@ -67,8 +67,9 @@ use crate::handlers::error::ApiFailure;
     responses(
         (status = 200, description = "Every setting, as it stands now. \
              `sync` and `store` and `intent_relay` are editable through \
-             `PATCH /v1/config`; `http` and `devices_config_path` are reported \
-             and fixed until the process restarts.", body = ConfigDocument),
+             `PATCH /v1/config`; `http`, `inventory.config_path` and \
+             `inventory.runtime_config_path` are reported and fixed until the \
+             process restarts.", body = ConfigDocument),
     ),
 )]
 pub async fn read_config(config: web::Data<dyn LiveConfig>) -> HttpResponse {
@@ -93,7 +94,8 @@ pub async fn read_config(config: web::Data<dyn LiveConfig>) -> HttpResponse {
              a field that is not in `GET /v1/reads`. Nothing was applied, and \
              the message names the offending text.", body = ApiError),
         (status = 409, description = "The patch would change a setting that is \
-             fixed until the process restarts (`http`, `devices_config_path`). \
+             fixed until the process restarts (`http`, `inventory.config_path`, \
+             `inventory.runtime_config_path`). \
              Naming one at the value it already has is not a change and is \
              accepted; changing it needs a restart. Nothing was applied.",
          body = ApiError),
@@ -123,10 +125,15 @@ pub async fn patch_config(
              to call on every write to the mounted volume.", body = ConfigDocument),
         (status = 400, description = "The file parsed but a value could not be \
              applied. Nothing was reloaded.", body = ApiError),
-        (status = 409, description = "The file's `http` or `devices_config_path` \
-             no longer matches what this process started with. Those need a \
-             restart, so nothing was reloaded — roll the deployment rather than \
-             reloading it.", body = ApiError),
+        (status = 409, description = "Nothing was reloaded, for one of two \
+             reasons, told apart by `code`. `conflict`: the file's `http`, \
+             `inventory.config_path` or `inventory.runtime_config_path` no longer \
+             matches what this process started with; those need a restart, so \
+             roll the deployment rather than reloading it. \
+             `unsupported_schema_version`: the file states a `schema_version` \
+             this build does not read, or none; fix the file and reload again. \
+             Either way the server keeps running under the settings it had.",
+         body = ApiError),
         (status = 500, description = "The config file could not be read or \
              parsed. Nothing was reloaded and the server keeps running under the \
              settings it had.", body = ApiError),

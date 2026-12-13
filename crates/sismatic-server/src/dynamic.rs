@@ -65,7 +65,7 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::configuration::{
-    ConfigSource, PatchError, ServerConfig, StoreConfig, SyncConfig, document, patched,
+    ConfigSource, LoadError, PatchError, ServerConfig, StoreConfig, SyncConfig, document, patched,
 };
 
 /// The settings as they stand, and every way of changing them.
@@ -258,10 +258,13 @@ impl LiveConfig for LiveSettings {
         // failure mode for a syscall or two.
         let loaded = self.source.load().map_err(|err| {
             warn!(%err, path = %self.source.path.display(), "a reload could not read the config file");
-            ConfigRefusal::Source(format!(
-                "reading {}: {err}",
-                self.source.path.display()
-            ))
+            let message = format!("reading {}: {err}", self.source.path.display());
+            // Total and wildcard-free, so a new way to fail to load is a build
+            // error here until it has an HTTP answer.
+            match err {
+                LoadError::Version { .. } => ConfigRefusal::Version(message),
+                LoadError::Config(_) => ConfigRefusal::Source(message),
+            }
         })?;
 
         let mut current = self.locked();
@@ -300,12 +303,20 @@ mod tests {
     /// `send_replace` cannot fail — so a test that dropped them would be
     /// asserting nothing about what a poll loop sees.
     fn settings(text: &str) -> (LiveSettings, Wiring, MemoryStore, MemoryOutbox) {
+        settings_reloading_from(text, PathBuf::from("unused-by-these-tests.yaml"))
+    }
+
+    /// [`settings`], with reloads reading `path`.
+    fn settings_reloading_from(
+        text: &str,
+        path: PathBuf,
+    ) -> (LiveSettings, Wiring, MemoryStore, MemoryOutbox) {
         let raw = serde_yaml_of(text);
         let cfg = resolve_config(&PathBuf::from("/etc/sismatic"), raw);
         let store = MemoryStore::with_budget(cfg.store.max_memory);
         let outbox = MemoryOutbox::with_max_attempts(cfg.intent_relay.max_attempts);
         let source = ConfigSource {
-            path: PathBuf::from("unused-by-these-tests.yaml"),
+            path,
             overrides: Overrides::default(),
         };
         let (settings, wiring) = LiveSettings::new(&cfg, source, store.clone(), outbox.clone());
@@ -316,6 +327,8 @@ mod tests {
     /// document rather than a struct literal.
     fn serde_yaml_of(text: &str) -> crate::configuration::RawServerConfig {
         config::Config::builder()
+            .set_default("schema_version", crate::configuration::SCHEMA_VERSION)
+            .expect("a default")
             .add_source(config::File::from_str(text, config::FileFormat::Yaml))
             .build()
             .expect("building the config")
@@ -452,5 +465,35 @@ mod tests {
                 if msg.contains("unused-by-these-tests.yaml")),
             "the refusal should name the file, got: {refusal:?}"
         );
+    }
+
+    /// A reload that finds the file at another layout is a version refusal,
+    /// not a source failure, and the settings already running stay running.
+    #[tokio::test]
+    async fn a_reload_of_a_file_at_another_version_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!(
+            "sismatic-dynamic-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        let path = dir.join("configuration.yaml");
+        // The version-1 layout: no `schema_version`, a `defaults` table.
+        std::fs::write(&path, "defaults:\n  interval_secs: 5\n").expect("write config");
+        let (settings, ..) = settings_reloading_from("sync:\n  interval_secs: 30\n", path);
+        let before = settings.current().await;
+
+        let refusal = settings
+            .reload()
+            .await
+            .expect_err("a file without a version is not reloaded");
+
+        assert!(
+            matches!(refusal, ConfigRefusal::Version(ref msg)
+                if msg.contains("configuration.yaml") && msg.contains("schema_version: 2")),
+            "the refusal should name the file and the version, got: {refusal:?}"
+        );
+        assert_eq!(settings.current().await, before);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

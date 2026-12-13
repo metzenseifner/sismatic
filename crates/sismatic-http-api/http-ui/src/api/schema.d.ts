@@ -1199,7 +1199,7 @@ export interface components {
          *     the variants the current web backend maps onto status codes.
          * @enum {string}
          */
-        ErrorCode: "unknown_device" | "bad_instruction" | "bad_request" | "device_error" | "not_found" | "conflict" | "internal";
+        ErrorCode: "unknown_device" | "bad_instruction" | "bad_request" | "device_error" | "not_found" | "conflict" | "unsupported_schema_version" | "internal";
         /**
          * @description How an exported document is spelled.
          *
@@ -2197,7 +2197,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every setting, as it stands now. `sync` and `store` and `intent_relay` are editable through `PATCH /v1/config`; `http` and `devices_config_path` are reported and fixed until the process restarts. */
+            /** @description Every setting, as it stands now. `sync` and `store` and `intent_relay` are editable through `PATCH /v1/config`; `http`, `inventory.config_path` and `inventory.runtime_config_path` are reported and fixed until the process restarts. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2239,7 +2239,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description The patch would change a setting that is fixed until the process restarts (`http`, `devices_config_path`). Naming one at the value it already has is not a change and is accepted; changing it needs a restart. Nothing was applied. */
+            /** @description The patch would change a setting that is fixed until the process restarts (`http`, `inventory.config_path`, `inventory.runtime_config_path`). Naming one at the value it already has is not a change and is accepted; changing it needs a restart. Nothing was applied. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2277,7 +2277,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description The file's `http` or `devices_config_path` no longer matches what this process started with. Those need a restart, so nothing was reloaded — roll the deployment rather than reloading it. */
+            /** @description Nothing was reloaded, for one of two reasons, told apart by `code`. `conflict`: the file's `http`, `inventory.config_path` or `inventory.runtime_config_path` no longer matches what this process started with; those need a restart, so roll the deployment rather than reloading it. `unsupported_schema_version`: the file states a `schema_version` this build does not read, or none; fix the file and reload again. Either way the server keeps running under the settings it had. */
             409: {
                 headers: {
                     [name: string]: unknown;

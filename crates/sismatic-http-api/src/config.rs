@@ -28,16 +28,19 @@
 //!
 //! # What a failure here is
 //!
-//! [`ConfigRefusal`] has three cases and they are three different people's
-//! problems, which is why they are not one string. [`Malformed`] is the
+//! [`ConfigRefusal`] has four cases and they are different people's problems,
+//! which is why they are not one string. [`Malformed`] is the
 //! caller's: a duration that does not parse. [`Fixed`] is nobody's mistake
 //! exactly — the setting is real and the value is readable, and applying it
-//! needs a restart rather than a request. [`Source`] is the deployment's: the
-//! config file on disk cannot be read, which a reload discovers and a patch
-//! never can.
+//! needs a restart rather than a request. [`Version`] and [`Source`] are the
+//! deployment's, and only a reload can discover either: the config file on
+//! disk states a `schema_version` this build does not read, or it cannot be
+//! read at all. They are separate because the first has one known fix — edit
+//! the file's layout — and a caller can act on that without parsing a message.
 //!
 //! [`Malformed`]: ConfigRefusal::Malformed
 //! [`Fixed`]: ConfigRefusal::Fixed
+//! [`Version`]: ConfigRefusal::Version
 //! [`Source`]: ConfigRefusal::Source
 
 use std::sync::Arc;
@@ -83,6 +86,10 @@ pub enum ConfigRefusal {
     /// A setting that cannot change while the process runs, named, with what it
     /// is and what was asked for.
     Fixed(String),
+    /// The config file states a `schema_version` this build does not read, or
+    /// none. Only a reload can produce this; the message names the version
+    /// found and the one expected.
+    Version(String),
     /// The config file could not be read or parsed. Only a reload can produce
     /// this — a patch names its own values and never opens a file.
     Source(String),
@@ -93,6 +100,7 @@ impl std::fmt::Display for ConfigRefusal {
         match self {
             ConfigRefusal::Malformed(msg)
             | ConfigRefusal::Fixed(msg)
+            | ConfigRefusal::Version(msg)
             | ConfigRefusal::Source(msg) => f.write_str(msg),
         }
     }

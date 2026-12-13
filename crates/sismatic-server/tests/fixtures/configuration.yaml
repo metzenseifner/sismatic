@@ -1,6 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-server/schemas/configuration.v2.schema.json
 # Fixture for tests/server_checks.rs. Both paths under `inventory` are relative,
 # so they only resolve if paths are anchored to this file's directory rather than
 # to the test process's working directory.
+
+# The layout of this document. Required, and the only required key.
+schema_version: 2
 
 # All three cases, on purpose: the bare name inherits `interval_secs`, the
 # table overrides it, and `0` turns a field off while leaving it written down.

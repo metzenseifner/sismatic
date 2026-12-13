@@ -33,6 +33,12 @@ testing aid rather than a deployment setting. See
 
 By default, a `configuration.yaml` (or other toml) file is read from the current working directory. Optionally, you can provide input on the command line.
 
+The document starts with `schema_version: 2`, its only required key; every
+other key is optional. Its JSON Schema is
+[`schemas/configuration.v2.schema.json`](schemas/configuration.v2.schema.json),
+generated from the config types; regenerate it with
+`nix run .#update-server-config-schema` after changing them.
+
 ### Devices Configuration Path
 
 The devices configuration describes your device topology, and will be passed to

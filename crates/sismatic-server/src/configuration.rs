@@ -96,7 +96,7 @@ pub const CONFIG_PATH_ENV: &str = "SISMATIC_SERVER__CONFIG";
 /// The format is inferred from the extension by the `config` crate, and
 /// relative paths — whichever layer wrote them — are anchored to the file's own
 /// directory.
-pub fn get_configuration(path: impl AsRef<Path>) -> Result<ServerConfig, ConfigError> {
+pub fn get_configuration(path: impl AsRef<Path>) -> Result<ServerConfig, LoadError> {
     get_configuration_with_env(path, env_source())
 }
 
@@ -109,7 +109,7 @@ pub fn get_configuration(path: impl AsRef<Path>) -> Result<ServerConfig, ConfigE
 pub fn get_configuration_with_env(
     path: impl AsRef<Path>,
     env: EnvSource,
-) -> Result<ServerConfig, ConfigError> {
+) -> Result<ServerConfig, LoadError> {
     // Principle: functional core, imperative shell: `raw_config` does the I/O and
     // `resolve_config` is pure, so resolution is tested without files or a process environment.
     let path = path.as_ref();
@@ -196,6 +196,10 @@ impl config::Source for EnvSource {
     fn collect(&self) -> Result<config::Map<String, config::Value>, ConfigError> {
         let mut keys = self.0.collect()?;
         keys.remove(ENV_CONFIG_PATH_KEY);
+        // The version describes the file's layout, and the environment has no
+        // layout: `SISMATIC_SERVER__SCHEMA_VERSION` would let a variable vouch
+        // for a document it never saw. So it is not a variable at all.
+        keys.remove(SCHEMA_VERSION_KEY);
         Ok(keys)
     }
 }
@@ -209,15 +213,35 @@ impl config::Source for EnvSource {
 fn raw_config(
     file: impl config::Source + Send + Sync + 'static,
     env: EnvSource,
-) -> Result<RawServerConfig, ConfigError> {
+) -> Result<RawServerConfig, LoadError> {
     // Principle: layered configuration (12-factor): the file is added first and the
     // environment second, so an environment variable overrides the same key in the file.
-    config::Config::builder()
+    let merged = config::Config::builder()
         // Abstracts support for multiple server config file formats
         .add_source(file)
         .add_source(env)
-        .build()?
-        .try_deserialize()
+        .build()?;
+    // The version first, on its own. It decides what every other key means, and
+    // a file from another layout should be told so — not that its first
+    // unfamiliar key is unknown, which is what deserializing it whole would say.
+    check_version(&merged)?;
+    Ok(merged.try_deserialize()?)
+}
+
+/// Refuse a document that does not state [`SCHEMA_VERSION`].
+fn check_version(merged: &config::Config) -> Result<(), LoadError> {
+    // Think: `NotFound` is the pre-v2 layout, which had no version key; any other
+    // value is compared as text so `two` and `2.0` are reported as written.
+    match merged.get::<config::Value>(SCHEMA_VERSION_KEY) {
+        Err(ConfigError::NotFound(_)) => Err(LoadError::Version { found: None }),
+        Err(other) => Err(other.into()),
+        Ok(value) => match value.clone().into_uint() {
+            Ok(n) if n == u64::from(SCHEMA_VERSION) => Ok(()),
+            _ => Err(LoadError::Version {
+                found: Some(value.to_string()),
+            }),
+        },
+    }
 }
 
 /// Resolve a given path's parent path segment if given in path literal.
@@ -225,11 +249,10 @@ fn base_dir(config_path: &Path) -> &Path {
     config_path.parent().unwrap_or_else(|| Path::new(""))
 }
 
-/// Fold `[defaults]` and the built-in defaults into a fully-resolved config.
+/// Fold the built-in defaults into a fully-resolved config.
 pub fn resolve_config(base: &Path, raw: RawServerConfig) -> ServerConfig {
-    // Principle: precedence in one place: each key reads its section, then `[defaults]` where
-    // that layer has the key, then the built-in constant.
-    let defaults = raw.defaults;
+    // Principle: precedence in one place: each key reads its own section, then the built-in
+    // constant. There is no layer between the two.
     let intent_relay = raw.intent_relay.unwrap_or_default();
     let sync = raw.sync.unwrap_or_default();
     let http = raw.http.unwrap_or_default();
@@ -250,25 +273,16 @@ pub fn resolve_config(base: &Path, raw: RawServerConfig) -> ServerConfig {
             .map(|path| base.join(path)),
     };
 
-    let default_interval = handle_interval(
-        sync.interval_secs
-            .or(defaults.interval_secs)
-            .unwrap_or(DEFAULT_INTERVAL_SECS),
-    );
+    let default_interval = handle_interval(sync.interval_secs.unwrap_or(DEFAULT_INTERVAL_SECS));
 
     let fields = resolve_fields(
         sync.fields
-            .or(defaults.fields)
             .unwrap_or_else(|| DEFAULT_FIELDS.iter().map(|f| RawField::named(f)).collect()),
         default_interval,
     );
 
-    let host = http
-        .host
-        .or(defaults.host)
-        .unwrap_or_else(|| DEFAULT_HOST.to_owned());
-
-    let port = http.port.or(defaults.port).unwrap_or(DEFAULT_PORT);
+    let host = http.host.unwrap_or_else(|| DEFAULT_HOST.to_owned());
+    let port = http.port.unwrap_or(DEFAULT_PORT);
 
     ServerConfig {
         inventory,
@@ -458,41 +472,133 @@ fn canonical_name(name: &str) -> String {
     Query::from_str(name).map_or_else(|_| name.to_owned(), |query| query.name().to_owned())
 }
 
-/// The config file exactly as written: every field optional, so a config may
-/// state only what it overrides. `deny_unknown_fields` turns a typo into an
-/// error at startup instead of a silently ignored setting.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+/// The server config document as written: the file, with the environment
+/// merged over it.
+///
+/// `schema_version` is the one required key. Every section is optional, and so
+/// is every key inside one: a document states only what it changes, and
+/// everything else resolves to the built-in default in [`resolve_config`].
+/// `deny_unknown_fields` turns a typo into an error at startup instead of a
+/// silently ignored setting.
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RawServerConfig {
-    #[serde(default)]
-    pub defaults: Defaults,
+    /// The layout of this document. `2` is the only one this build reads.
+    pub schema_version: SchemaVersion,
+    /// How accepted writes are drained onto devices.
     pub intent_relay: Option<RawIntentRelay>,
+    /// What is polled, and how often.
     pub sync: Option<RawSync>,
+    /// Where the fleet comes from, and where runtime changes to it go.
     pub inventory: Option<RawInventory>,
+    /// How much recorded history is kept, and how it is bounded.
     pub store: Option<RawStore>,
+    /// The socket to listen on.
     pub http: Option<RawHttp>,
 }
 
-/// Fallbacks for anything the sections above leave unset. Intentional flat structure usability
-/// until complexity grows beyond some threshold.
-#[derive(Debug, Default, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Defaults {
-    /// The poll interval `sync` inherits when it states none of its own.
-    pub interval_secs: Option<u64>,
-    /// The poll schedule `sync` inherits when it states none of its own.
-    pub fields: Option<Vec<RawField>>,
-    /// The address `http` inherits when it states none of its own.
-    pub host: Option<String>,
-    /// The port `http` inherits when it states none of its own.
-    pub port: Option<u16>,
+/// The `schema_version` this build reads, and the only one: [`SCHEMA_VERSION`].
+///
+/// Version 1 is the layout from before the key existed. It had a `defaults`
+/// table that repeated four keys of `sync` and `http` as fallbacks; version 2
+/// has each key in exactly one place. A file without the key is refused rather
+/// than read as version 1, so a deployment learns about the change at startup
+/// instead of by a `defaults` it wrote being silently ignored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaVersion;
+
+/// The layout of the server config document this build reads.
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// The document key [`SCHEMA_VERSION`] is stated at.
+const SCHEMA_VERSION_KEY: &str = "schema_version";
+
+impl<'de> Deserialize<'de> for SchemaVersion {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Think: `raw_config` already refused any other version with a better message; this
+        // keeps the type honest for a caller that deserializes without it.
+        let found = u32::deserialize(deserializer)?;
+        if found == SCHEMA_VERSION {
+            Ok(SchemaVersion)
+        } else {
+            Err(de::Error::custom(unsupported_version(Some(
+                &found.to_string(),
+            ))))
+        }
+    }
+}
+
+impl PartialSchema for SchemaVersion {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(SchemaType::Type(Type::Integer))
+            .enum_values(Some([SCHEMA_VERSION]))
+            .into()
+    }
+}
+
+impl ToSchema for SchemaVersion {}
+
+/// What reading a server config document can fail with.
+///
+/// Two cases because a caller treats them differently: a version this build
+/// does not read is the operator's to fix by editing the file, and `POST
+/// /v1/config/reload` answers it with a code of its own; everything else is
+/// whatever the `config` crate made of the document.
+#[derive(Debug)]
+pub enum LoadError {
+    /// The document states no `schema_version`, or one other than
+    /// [`SCHEMA_VERSION`]. `found` is the value as written.
+    Version { found: Option<String> },
+    /// A missing file, a malformed one, an unknown key, a bad value.
+    Config(ConfigError),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::Version { found } => f.write_str(&unsupported_version(found.as_deref())),
+            LoadError::Config(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LoadError::Version { .. } => None,
+            LoadError::Config(err) => Some(err),
+        }
+    }
+}
+
+impl From<ConfigError> for LoadError {
+    fn from(err: ConfigError) -> Self {
+        LoadError::Config(err)
+    }
+}
+
+/// The refusal for a document at the wrong version, saying what to change.
+fn unsupported_version(found: Option<&str>) -> String {
+    match found {
+        None => format!(
+            "the server config states no `schema_version`; this build reads \
+             `schema_version: {SCHEMA_VERSION}`. A file without one is the older layout: \
+             add the key, and move anything under `defaults` into its own section \
+             (`defaults.interval_secs` and `defaults.fields` into `sync`, \
+             `defaults.host` and `defaults.port` into `http`)"
+        ),
+        Some(found) => format!(
+            "the server config states `schema_version: {found}`, and this build reads \
+             only `schema_version: {SCHEMA_VERSION}`"
+        ),
+    }
 }
 
 /// The `intent_relay` section as written.
 ///
-/// A section of its own rather than keys folded into [`Defaults`]: the two
-/// numbers only mean anything together with the relay, and nothing else in the
-/// document would ever want to inherit them.
+/// A section of its own: the two numbers only mean anything together with the
+/// relay.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RawIntentRelay {
@@ -509,17 +615,18 @@ pub struct RawIntentRelay {
 #[derive(Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RawInventory {
-    /// The devices file. Absent means the built-in default.
+    /// The inventory file the fleet is read from, relative to this file's
+    /// directory. Absent means `inventory.toml`.
     // `value_type` because `utoipa` has no schema for `PathBuf`, and the honest
     // one is `String`: a path arrives here as text either way. A `//` comment
     // rather than a doc one on purpose — `crate::schema` publishes doc comments
     // as the operator-facing description of each variable, and this is a note
     // to the next maintainer, not to them.
-    #[schema(value_type = String)]
+    #[schema(value_type = Option<String>)]
     pub config_path: Option<PathBuf>,
     /// Where to persist runtime changes to the device set. Absent means nowhere,
     /// which leaves [`config_path`](Self::config_path) authoritative.
-    #[schema(value_type = String)]
+    #[schema(value_type = Option<String>)]
     pub runtime_config_path: Option<PathBuf>,
 }
 
@@ -565,8 +672,7 @@ pub struct RawSync {
 ///
 /// A section of its own for the same reason `intent_relay` is one: the three
 /// settings only mean anything together, and nothing else in the document would
-/// inherit them. They are deliberately absent from [`Defaults`], which is a
-/// fallback table for values two sections might both want.
+/// inherit them.
 ///
 /// The values carry their own units — `30d`, `512MiB` — where the rest of the
 /// document puts the unit in the key. See [`crate::units`] for why the
@@ -585,12 +691,14 @@ pub struct RawStore {
     /// The store's byte budget (`512MiB`, `2GB`, a plain number of bytes), or
     /// `unlimited`.
     ///
-    /// Enforced continuously on the write path rather than at each sweep — see
-    /// [`sismatic_store::lifecycle`] — so it holds between cleanups, which is
-    /// what makes it a cap rather than an average.
+    /// Enforced continuously on the write path rather than at each sweep, so it
+    /// holds between cleanups, which is what makes it a cap rather than an
+    /// average.
+    // See `sismatic_store::lifecycle` for the enforcement.
     pub max_memory: Option<RawBytes>,
-    /// Whether removing a device drops its recorded reads. Absent means `false`
-    /// — see [`StoreConfig::cleanup_on_remove`].
+    /// Whether removing a device drops its recorded reads. Absent means `false`,
+    /// which keeps the history of a device removed by mistake.
+    // See `StoreConfig::cleanup_on_remove` for the reasoning.
     pub cleanup_on_remove: Option<bool>,
 }
 
@@ -753,7 +861,8 @@ pub struct RawHttp {
     /// image has to say `0.0.0.0` for the port to be reachable from outside
     /// the pod.
     pub host: Option<String>,
-    /// The port to bind.
+    /// The port to bind. `8080` by default.
+    #[schema(maximum = 65535)]
     pub port: Option<u16>,
 }
 
@@ -836,12 +945,39 @@ impl<'de> Deserialize<'de> for RawField {
 
 impl PartialSchema for RawField {
     fn schema() -> RefOr<Schema> {
-        // Think: describe the two accepted input types with the same text `expecting` reports, so
-        // the schema and the error message agree.
-        spellings(
-            &[Type::String, Type::Object],
-            "a field name, or a table with `name` and an optional `interval_secs`",
-        )
+        // Think: the two spellings as two arms, the table one closed exactly as `RawFieldTable`
+        // is, under the same text `expecting` reports, so the schema and the error message agree.
+        // An array item, so `crate::schema`'s env walk never descends into it.
+        let bare = ObjectBuilder::new().schema_type(SchemaType::Type(Type::String));
+        let table = ObjectBuilder::new()
+            .schema_type(SchemaType::Type(Type::Object))
+            .property(
+                "name",
+                ObjectBuilder::new()
+                    .schema_type(SchemaType::Type(Type::String))
+                    .description(Some("A canonical field name, or `*` for every field.")),
+            )
+            .required("name")
+            .property(
+                "interval_secs",
+                ObjectBuilder::new()
+                    .schema_type(SchemaType::Type(Type::Integer))
+                    .minimum(Some(0))
+                    .description(Some(
+                        "How often to poll this field, `0` being never. Absent means it \
+                         inherits `sync.interval_secs`.",
+                    )),
+            )
+            .additional_properties(Some(
+                utoipa::openapi::schema::AdditionalProperties::FreeForm(false),
+            ));
+        utoipa::openapi::schema::OneOfBuilder::new()
+            .item(bare)
+            .item(table)
+            .description(Some(
+                "a field name, or a table with `name` and an optional `interval_secs`",
+            ))
+            .into()
     }
 }
 
@@ -1017,9 +1153,10 @@ impl ConfigSource {
     ///
     /// # Errors
     ///
-    /// Whatever the `config` crate makes of a missing or malformed document,
-    /// including the unknown-key errors `deny_unknown_fields` produces.
-    pub fn load(&self) -> Result<ServerConfig, ConfigError> {
+    /// [`LoadError::Version`] for a document at another `schema_version`, and
+    /// otherwise whatever the `config` crate makes of a missing or malformed
+    /// one, including the unknown-key errors `deny_unknown_fields` produces.
+    pub fn load(&self) -> Result<ServerConfig, LoadError> {
         self.load_with_env(env_source())
     }
 
@@ -1030,7 +1167,7 @@ impl ConfigSource {
     /// # Errors
     ///
     /// As [`load`](Self::load).
-    pub fn load_with_env(&self, env: EnvSource) -> Result<ServerConfig, ConfigError> {
+    pub fn load_with_env(&self, env: EnvSource) -> Result<ServerConfig, LoadError> {
         Ok(get_configuration_with_env(&self.path, env)?.with_overrides(self.overrides.clone()))
     }
 }
@@ -1372,15 +1509,37 @@ mod tests {
     /// all, because [`env_source`] filters an injected map by prefix exactly as
     /// it filters the real environment — so a test that gets the prefix wrong
     /// fails the same way a deployment would.
-    fn try_raw(text: &str, vars: &[(&str, &str)]) -> Result<RawServerConfig, ConfigError> {
+    ///
+    /// The text is read as a document at [`SCHEMA_VERSION`] without having to
+    /// say so: the version is layered *under* it, so a test states only the
+    /// keys it is about, and one that writes its own `schema_version` still
+    /// decides it. [`try_unversioned`] is the same load without that layer.
+    fn try_raw(text: &str, vars: &[(&str, &str)]) -> Result<RawServerConfig, LoadError> {
+        let versioned = config::Config::builder()
+            .set_default(SCHEMA_VERSION_KEY, SCHEMA_VERSION)
+            .expect("a default")
+            .add_source(config::File::from_str(text, config::FileFormat::Yaml))
+            .build()
+            .map_err(LoadError::Config)?;
+        raw_config(versioned, env(vars))
+    }
+
+    /// [`try_raw`] without the version layered under the text, for the tests
+    /// about the version itself.
+    fn try_unversioned(text: &str, vars: &[(&str, &str)]) -> Result<RawServerConfig, LoadError> {
+        raw_config(
+            config::File::from_str(text, config::FileFormat::Yaml),
+            env(vars),
+        )
+    }
+
+    /// An environment of exactly `vars`.
+    fn env(vars: &[(&str, &str)]) -> EnvSource {
         let vars = vars
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
-        raw_config(
-            config::File::from_str(text, config::FileFormat::Yaml),
-            env_source().source(Some(vars)),
-        )
+        env_source().source(Some(vars))
     }
 
     fn raw(text: &str) -> RawServerConfig {
@@ -1437,8 +1596,9 @@ mod tests {
         assert_eq!(cfg.inventory.config_path, PathBuf::from("inventory.toml"));
     }
 
-    /// The key moved under `inventory` and lost its `[defaults]` fallback, and
-    /// both old spellings are now refused rather than ignored.
+    /// The key moved under `inventory`, and both old spellings — the second one
+    /// inside the `defaults` table version 2 no longer has — are refused rather
+    /// than ignored.
     ///
     /// `deny_unknown_fields` is what does it, which is the good kind of
     /// breaking: a config written against the old layout fails to start, naming
@@ -1504,17 +1664,101 @@ mod tests {
     }
 
     #[test]
-    fn sync_and_http_fall_back_layer_by_layer() {
-        let cfg = resolve(
-            "",
-            "defaults:\n  interval_secs: 7\n  port: 9999\nsync:\n  fields: [FIRMWARE]\nhttp:\n  host: 0.0.0.0\n",
-        );
-        // section unset -> defaults table
-        assert_eq!(cfg.sync.default_interval, Some(Duration::from_secs(7)));
-        assert_eq!(cfg.http.port, 9999);
-        // section set -> section wins over the built-ins
-        assert_eq!(schedule(&cfg), [("FIRMWARE", Some(7))]);
+    fn each_key_reads_its_own_section_and_then_the_built_in() {
+        let cfg = resolve("", "sync:\n  fields: [FIRMWARE]\nhttp:\n  host: 0.0.0.0\n");
+        // key set -> the section's value
         assert_eq!(cfg.http.host, "0.0.0.0");
+        // key unset -> the built-in, with nothing in between
+        assert_eq!(cfg.http.port, DEFAULT_PORT);
+        assert_eq!(
+            cfg.sync.default_interval,
+            Some(Duration::from_secs(DEFAULT_INTERVAL_SECS))
+        );
+        assert_eq!(schedule(&cfg), [("FIRMWARE", Some(DEFAULT_INTERVAL_SECS))]);
+    }
+
+    /// Version 2 removed the `defaults` table, and a document that still has
+    /// one is refused by name rather than having its fallbacks ignored.
+    #[test]
+    fn the_defaults_table_is_refused() {
+        let err = try_raw("defaults:\n  interval_secs: 7\n", &[]).unwrap_err();
+        assert!(matches!(err, LoadError::Config(_)), "{err}");
+        assert!(err.to_string().contains("defaults"), "{err}");
+    }
+
+    /// The migration the refusal above asks for changes nothing: a version-1
+    /// document that leaned on `defaults` and its version-2 rewrite, with each
+    /// key moved into its own section, resolve to the same config — and so
+    /// `GET /v1/config` serves the same document before and after.
+    #[test]
+    fn a_migrated_document_resolves_as_its_original_did() {
+        let migrated = resolve(
+            "",
+            "sync:\n  interval_secs: 7\n  fields:\n    - RUNNING_STATE\n    - name: FIRMWARE\n      interval_secs: 3600\nhttp:\n  host: 0.0.0.0\n  port: 9999\n",
+        );
+        // What the version-1 resolver made of
+        //   defaults: { interval_secs: 7, port: 9999, fields: [RUNNING_STATE, {FIRMWARE, 3600}] }
+        //   http: { host: 0.0.0.0 }
+        // stated as its result, since that resolver no longer exists to ask.
+        assert_eq!(migrated.sync.default_interval, Some(Duration::from_secs(7)));
+        assert_eq!(
+            schedule(&migrated),
+            [("RUNNING_STATE", Some(7)), ("FIRMWARE", Some(3600))]
+        );
+        assert_eq!(
+            (migrated.http.host.as_str(), migrated.http.port),
+            ("0.0.0.0", 9999)
+        );
+    }
+
+    #[test]
+    fn a_document_without_a_version_is_refused_with_directions() {
+        let err = try_unversioned("http:\n  port: 9000\n", &[]).unwrap_err();
+        assert!(matches!(err, LoadError::Version { found: None }), "{err}");
+        let message = err.to_string();
+        assert!(message.contains("schema_version: 2"), "{message}");
+        assert!(message.contains("defaults"), "{message}");
+    }
+
+    #[test]
+    fn only_schema_version_2_is_read() {
+        for (text, found) in [
+            ("schema_version: 1\n", "1"),
+            ("schema_version: 99\n", "99"),
+            ("schema_version: two\n", "two"),
+        ] {
+            let err = try_unversioned(text, &[]).unwrap_err();
+            match &err {
+                LoadError::Version {
+                    found: Some(written),
+                } => assert_eq!(written, found),
+                other => panic!("{text:?} should be a version refusal, got {other}"),
+            }
+            assert!(err.to_string().contains("schema_version: 2"), "{err}");
+        }
+        try_unversioned("schema_version: 2\n", &[]).expect("the current version loads");
+    }
+
+    /// The version is checked before the keys it governs, wherever it is
+    /// written: a newer file is told it is newer, not that its first
+    /// unfamiliar key is unknown.
+    #[test]
+    fn the_version_is_read_before_the_keys_it_governs() {
+        let err = try_unversioned("defaults:\n  port: 1\nschema_version: 3\n", &[]).unwrap_err();
+        assert!(matches!(err, LoadError::Version { .. }), "{err}");
+    }
+
+    /// The version belongs to the file, so the environment cannot supply it —
+    /// and cannot overrule it either.
+    #[test]
+    fn the_environment_cannot_state_the_version() {
+        let err = try_unversioned("{}", &[("SISMATIC_SERVER__SCHEMA_VERSION", "2")]).unwrap_err();
+        assert!(matches!(err, LoadError::Version { found: None }), "{err}");
+        try_unversioned(
+            "schema_version: 2\n",
+            &[("SISMATIC_SERVER__SCHEMA_VERSION", "3")],
+        )
+        .expect("the file's version stands");
     }
 
     #[test]
@@ -1554,10 +1798,10 @@ mod tests {
 
     #[test]
     fn a_field_override_survives_every_layer_below_it() {
-        // defaults -> sync -> field, each beating the one before.
+        // built-in -> sync -> field, each beating the one before.
         let cfg = resolve(
             "",
-            "defaults:\n  interval_secs: 7\nsync:\n  interval_secs: 5\n  fields:\n    - RUNNING_STATE\n    - name: FIRMWARE\n      interval_secs: 3600\n",
+            "sync:\n  interval_secs: 5\n  fields:\n    - RUNNING_STATE\n    - name: FIRMWARE\n      interval_secs: 3600\n",
         );
         assert_eq!(cfg.sync.default_interval, Some(Duration::from_secs(5)));
         assert_eq!(
@@ -1567,37 +1811,11 @@ mod tests {
     }
 
     #[test]
-    fn fields_inherit_the_defaults_table_when_sync_names_no_interval() {
-        let cfg = resolve(
-            "",
-            "defaults:\n  interval_secs: 7\nsync:\n  fields:\n    - RUNNING_STATE\n    - name: FIRMWARE\n      interval_secs: 3600\n",
-        );
-        assert_eq!(
-            schedule(&cfg),
-            [("RUNNING_STATE", Some(7)), ("FIRMWARE", Some(3600))]
-        );
-    }
-
-    #[test]
     fn the_built_in_interval_reaches_fields_that_override_nothing() {
         let cfg = resolve("", "sync:\n  fields: [RUNNING_STATE]\n");
         assert_eq!(
             schedule(&cfg),
             [("RUNNING_STATE", Some(DEFAULT_INTERVAL_SECS))]
-        );
-    }
-
-    #[test]
-    fn per_field_intervals_work_in_the_defaults_table_too() {
-        // `[defaults]` accepts the same field spelling as `[sync]`, so pinning a
-        // fleet-wide schedule there loses no expressiveness.
-        let cfg = resolve(
-            "",
-            "defaults:\n  interval_secs: 5\n  fields:\n    - RUNNING_STATE\n    - name: FIRMWARE\n      interval_secs: 3600\n",
-        );
-        assert_eq!(
-            schedule(&cfg),
-            [("RUNNING_STATE", Some(5)), ("FIRMWARE", Some(3600))]
         );
     }
 
@@ -1695,8 +1913,8 @@ mod tests {
     }
 
     #[test]
-    fn the_wildcard_works_from_the_defaults_table_too() {
-        let cfg = resolve("", "defaults:\n  interval_secs: 300\n  fields: ['*']\n");
+    fn the_wildcard_takes_the_sync_interval() {
+        let cfg = resolve("", "sync:\n  interval_secs: 300\n  fields: ['*']\n");
         assert_eq!(cfg.sync.fields.len(), Query::ALL.len());
         assert_eq!(interval_of(&cfg, "FIRMWARE"), Some(Some(300)));
     }
@@ -1740,21 +1958,12 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_in_the_defaults_table_disables_just_as_well() {
-        let cfg = resolve(
-            "",
-            "defaults:\n  interval_secs: 0\nsync:\n  fields: [FIRMWARE]\n",
-        );
-        assert_eq!(schedule(&cfg), [("FIRMWARE", None)]);
-    }
-
-    #[test]
     fn a_field_may_re_enable_itself_above_a_zero_default() {
         // The inverse of the case above: an explicit interval beats an inherited
         // *never*, so `0` in `[sync]` is an opt-in switch rather than a veto.
         let cfg = resolve(
             "",
-            "defaults:\n  interval_secs: 0\nsync:\n  fields:\n    - name: RUNNING_STATE\n      interval_secs: 5\n",
+            "sync:\n  interval_secs: 0\n  fields:\n    - name: RUNNING_STATE\n      interval_secs: 5\n",
         );
         assert_eq!(schedule(&cfg), [("RUNNING_STATE", Some(5))]);
     }
@@ -2108,7 +2317,7 @@ mod tests {
     fn a_command_line_override_beats_every_layer_of_the_file() {
         let cfg = resolve(
             "",
-            "inventory:\n  config_path: from-the-file.toml\ndefaults:\n  port: 9999\nhttp:\n  host: 0.0.0.0\n",
+            "inventory:\n  config_path: from-the-file.toml\nhttp:\n  host: 0.0.0.0\n  port: 9999\n",
         )
         .with_overrides(overrides("/srv/typed.toml", "::1", 3000));
 
@@ -2217,8 +2426,8 @@ mod tests {
     fn every_section_is_reachable_by_its_key_path() {
         // The property that makes the scheme worth adopting: one derivation rule
         // — `SISMATIC_SERVER__` + the path, upper-cased — reaches a nested key,
-        // a doubly nested one, and the `[defaults]` table alike, with nothing
-        // per-key written down anywhere in this crate.
+        // and a list alike, with nothing per-key written down anywhere in this
+        // crate.
         let cfg = resolve_env(
             "",
             "{}",
@@ -2226,10 +2435,9 @@ mod tests {
                 ("SISMATIC_SERVER__INVENTORY__CONFIG_PATH", "/srv/pool.toml"),
                 ("SISMATIC_SERVER__SYNC__INTERVAL_SECS", "5"),
                 ("SISMATIC_SERVER__HTTP__HOST", "0.0.0.0"),
-                ("SISMATIC_SERVER__DEFAULTS__PORT", "9000"),
-                // `[defaults]` takes the same field spelling `[sync]` does, so
-                // it needs the same list handling to be reachable at all.
-                ("SISMATIC_SERVER__DEFAULTS__FIELDS", "FIRMWARE,UNIT_NAME"),
+                ("SISMATIC_SERVER__HTTP__PORT", "9000"),
+                // A list key, which needs `list_separator` to be reachable at all.
+                ("SISMATIC_SERVER__SYNC__FIELDS", "FIRMWARE,UNIT_NAME"),
             ],
         );
         assert_eq!(cfg.inventory.config_path, PathBuf::from("/srv/pool.toml"));
@@ -2240,22 +2448,6 @@ mod tests {
             schedule(&cfg),
             [("FIRMWARE", Some(5)), ("UNIT_NAME", Some(5))]
         );
-    }
-
-    #[test]
-    fn the_environment_writes_the_document_rather_than_outranking_it() {
-        // The distinction the module docs insist on: `[defaults]` from the
-        // environment is still `[defaults]`, so it loses to an `[http]` the file
-        // states, exactly as it would if the file had written both.
-        let cfg = resolve_env(
-            "",
-            "http:\n  host: 0.0.0.0\n",
-            &[("SISMATIC_SERVER__DEFAULTS__HOST", "10.0.0.1")],
-        );
-        assert_eq!(cfg.http.host, "0.0.0.0");
-        // The same variable does reach a file that left the section unset.
-        let cfg = resolve_env("", "{}", &[("SISMATIC_SERVER__DEFAULTS__HOST", "10.0.0.1")]);
-        assert_eq!(cfg.http.host, "10.0.0.1");
     }
 
     #[test]

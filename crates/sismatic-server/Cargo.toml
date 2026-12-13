@@ -28,7 +28,7 @@ name = "sismatic-server"
 [dependencies]
 
 # `toml`/`yaml` give the composition root core's extension-dispatching
-# `config::load`, so `devices_config_path` may name either format.
+# `config::load`, so `inventory.config_path` may name either format.
 sismatic-core = { workspace = true, features = ["ssh", "toml", "yaml"] }
 # Named directly for one type: the `Timestamp` the write side's `Stamp` mints.
 # It already arrives transitively through every other internal crate here; the
