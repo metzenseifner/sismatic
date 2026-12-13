@@ -1,3 +1,7 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-server/schemas/configuration.v2.schema.json
+# The layout of this document. Required, and the only required key.
+schema_version: 2
+
 # Where the fleet comes from, and where runtime changes to it go.
 #
 # `config_path` is the inventory, relative to this file's directory. Its

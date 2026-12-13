@@ -178,6 +178,7 @@ impl ApiFailure {
                 let code = match e {
                     ConfigRefusal::Malformed(_) => ErrorCode::BadRequest,
                     ConfigRefusal::Fixed(_) => ErrorCode::Conflict,
+                    ConfigRefusal::Version(_) => ErrorCode::UnsupportedSchemaVersion,
                     ConfigRefusal::Source(_) => ErrorCode::Internal,
                 };
                 return ApiError::coded(code, e.to_string());
@@ -218,9 +219,12 @@ impl ResponseError for ApiFailure {
                 InventoryRefusal::Unknown(_) => StatusCode::NOT_FOUND,
                 InventoryRefusal::Source(_) => StatusCode::INTERNAL_SERVER_ERROR,
             },
+            // A file at another `schema_version` is a conflict rather than a
+            // 500: nothing broke, the file is in a state the operator can see
+            // and fix, and the same reload succeeds once they have.
             ApiFailure::Config(e) => match e {
                 ConfigRefusal::Malformed(_) => StatusCode::BAD_REQUEST,
-                ConfigRefusal::Fixed(_) => StatusCode::CONFLICT,
+                ConfigRefusal::Fixed(_) | ConfigRefusal::Version(_) => StatusCode::CONFLICT,
                 ConfigRefusal::Source(_) => StatusCode::INTERNAL_SERVER_ERROR,
             },
         }

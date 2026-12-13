@@ -158,7 +158,7 @@
           #   tests/fixtures/            integration test configs
           #   server_configuration.yaml  shipped config; a test checks it still loads
           #   container_*.yaml           image configs; `shipped_config_check` loads them
-          #   schemas/                   inventory JSON Schema (include_str! in devices/config.rs)
+          #   schemas/                   inventory and server config JSON Schemas (include_str!)
           # The http-ui frontend is excluded on purpose so UI edits cannot invalidate
           # `cargoArtifacts`; it reaches Rust only via `httpUi`. So is docs/, whose
           # TOML files (inputs of the guides' evidence) would otherwise pass
@@ -1180,6 +1180,34 @@
             '';
           };
 
+          # `nix run .#update-server-config-schema`: regenerate
+          # crates/sismatic-server/schemas/configuration.v<N>.schema.json from the
+          # config types the server loads with, in the checkout it is run from.
+          # The server-config sibling of `update-inventory-schema`, and an app for
+          # the same reason: it writes into the working tree. It is the freshness
+          # test with UPDATE_SCHEMA set, so it writes exactly what that test checks.
+          # cmake + perl are for aws-lc-sys, which the server's test build links.
+          update-server-config-schema = pkgs.writeShellApplication {
+            name = "sismatic-update-server-config-schema";
+            runtimeInputs = [
+              (rustToolchain pkgs)
+              pkgs.cmake
+              pkgs.perl
+              pkgs.git
+            ];
+            text = ''
+              root=$(git rev-parse --show-toplevel)
+              cd "$root"
+              UPDATE_SCHEMA=1 cargo test -p sismatic-server --lib published_schema
+              # What changed, so a no-op run is visibly one.
+              if git diff --quiet -- crates/sismatic-server/schemas; then
+                echo "server config schema: already up to date"
+              else
+                git diff --stat -- crates/sismatic-server/schemas
+              fi
+            '';
+          };
+
           # `nix run .#build-sdist` — the source distribution for the release.
           build-sdist = pkgs.writeShellApplication {
             name = "sismatic-build-sdist";
@@ -1768,6 +1796,46 @@
                   touch $out
                 '';
 
+            # Every server config the repository ships validates against the
+            # published schema, under both dialects, and the schema refuses what
+            # the loader refuses — the server-config sibling of the check above.
+            server-config-schema =
+              pkgs.runCommand "server-config-schema-ok"
+                { nativeBuildInputs = [ pkgs.check-jsonschema ]; }
+                ''
+                  v2=${./crates/sismatic-server/schemas/configuration.v2.schema.json}
+                  sed 's#https://json-schema.org/draft/2020-12/schema#http://json-schema.org/draft-07/schema\##' \
+                    "$v2" > draft07.json
+                  grep -q draft-07 draft07.json
+
+                  for schema in "$v2" draft07.json; do
+                    check-jsonschema --schemafile "$schema" \
+                      ${./crates/sismatic-server/server_configuration.yaml} \
+                      ${./crates/sismatic-server/container_configuration.yaml} \
+                      ${./crates/sismatic-server/tests/fixtures/configuration.yaml} \
+                      ${./crates/sismatic-server/tests/fixtures/configuration-all-fields.yaml}
+                  done
+
+                  mkdir bad
+                  printf 'http:\n  port: 9000\n' > bad/no-version.yaml
+                  printf 'schema_version: 1\n' > bad/wrong-version.yaml
+                  printf 'schema_version: 2\nsink: {}\n' > bad/unknown-key.yaml
+                  printf 'schema_version: 2\ndefaults:\n  port: 9000\n' > bad/defaults.yaml
+                  printf 'schema_version: 2\nhttp:\n  port: 70000\n' > bad/port-range.yaml
+                  printf 'schema_version: 2\nstore:\n  retian: 7d\n' > bad/section-typo.yaml
+                  printf 'schema_version: 2\nsync:\n  fields:\n    - { name: FIRMWARE, interval: 5 }\n' > bad/field-typo.yaml
+                  printf 'schema_version: 2\nsync:\n  fields:\n    - { interval_secs: 5 }\n' > bad/field-without-name.yaml
+                  for schema in "$v2" draft07.json; do
+                    for case in bad/*.yaml; do
+                      if check-jsonschema --schemafile "$schema" "$case" > /dev/null; then
+                        echo "$schema accepts $case, which the loader refuses" >&2
+                        exit 1
+                      fi
+                    done
+                  done
+                  touch $out
+                '';
+
             # The workspace's architecture, declared in Cargo.toml under
             # [workspace.metadata.architecture]: which kind of crate may depend on
             # which, what must stay unreachable, the stable-dependencies principle,
@@ -1899,6 +1967,12 @@
             update-inventory-schema = {
               type = "app";
               program = pkgs.lib.getExe update-inventory-schema;
+            };
+            # The same for the server config document: run it after changing the
+            # config types, then commit the schema it updates.
+            update-server-config-schema = {
+              type = "app";
+              program = pkgs.lib.getExe update-server-config-schema;
             };
             # `nix run .#docs [-- serve]` builds/serves the API doc site.
             docs = {

@@ -43,6 +43,16 @@ pub enum ErrorCode {
     /// refusal carries no rejection: the four are admission rules of the write
     /// path, and "this cannot change while the process runs" is not one of them.
     Conflict,
+    /// The server's config file states a `schema_version` this build does not
+    /// read, or none at all (HTTP 409). Only `POST /v1/config/reload` answers
+    /// with it: the request was fine, and the file on disk is at another
+    /// layout. Change the file's `schema_version` (and its layout) to the one
+    /// the message names, then reload again.
+    ///
+    /// A code of its own rather than [`Conflict`](Self::Conflict), which a
+    /// reload also answers with, because the two are fixed differently: that
+    /// one needs a restart, this one an edit to the file.
+    UnsupportedSchemaVersion,
     /// An unexpected server-side failure (HTTP 500).
     Internal,
 }

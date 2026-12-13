@@ -227,6 +227,30 @@ async fn a_config_file_that_will_not_load_is_ours() {
 }
 
 #[tokio::test]
+async fn a_config_file_at_another_version_is_a_conflict_with_its_own_code() {
+    // Not a 500: nothing broke. The file on disk is at a layout this build does
+    // not read, the operator can see that and fix it, and the same reload then
+    // succeeds. A code of its own, so a caller can tell it from the other 409 a
+    // reload gives — a fixed setting, which needs a restart instead.
+    let (address, _config) = refusing(ConfigRefusal::Version(
+        "reading /etc/sismatic/configuration.yaml: the server config states \
+         `schema_version: 1`, and this build reads only `schema_version: 2`"
+            .to_owned(),
+    ));
+
+    let response = reqwest::Client::new()
+        .post(format!("{address}/v1/config/reload"))
+        .send()
+        .await
+        .expect("reloading the config");
+
+    assert_eq!(response.status().as_u16(), 409);
+    let body: ApiError = response.json().await.expect("parsing the error");
+    assert_eq!(body.code, Some(ErrorCode::UnsupportedSchemaVersion));
+    assert!(body.error.contains("schema_version: 1") && body.error.contains("schema_version: 2"));
+}
+
+#[tokio::test]
 async fn the_wrong_verb_on_the_right_path_says_what_is_allowed() {
     // Two methods on one resource, which is what makes this a 405 with an
     // `Allow` header rather than a 404. A caller reaching for `PUT` — the

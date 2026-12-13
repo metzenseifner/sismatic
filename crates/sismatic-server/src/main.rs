@@ -56,7 +56,7 @@
 //!
 //! 1. `--host` / `--port`,
 //! 2. `SISMATIC_SERVER__HTTP__HOST` / `SISMATIC_SERVER__HTTP__PORT`,
-//! 3. `http:` in the file, then `defaults:`,
+//! 3. `http:` in the file,
 //! 4. the built-in constant.
 //!
 //! `--inventory-config-path` layers the same way over

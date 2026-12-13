@@ -127,6 +127,8 @@ projectors:
 **2. Describe the process** — `configuration.yaml`:
 
 ```yaml
+schema_version: 2             # the one required key
+
 inventory:
   config_path: inventory.yaml   # relative to *this* file
 
@@ -269,6 +271,7 @@ my-sismatic/
 
 ```yaml
 # my-sismatic/configuration.yaml
+schema_version: 2
 http:
   host: 0.0.0.0      # required in a container; see below
   port: 8080
@@ -321,6 +324,7 @@ resolve from the read-only path, `/etc/sismatic`.
 
 ```yaml
 # my-sismatic/configuration.yaml
+schema_version: 2
 inventory:
   config_path: inventory.yaml
   runtime_config_path: /var/lib/sismatic/inventory.state.yaml
@@ -423,11 +427,19 @@ startup error naming the key, never a setting that silently did nothing.
 
 ### Server configuration
 
+The document states `schema_version: 2` at the top level. That is the only
+required key: every section, and every key inside one, is optional and falls
+back to the built-in default in the tables below. A file without the key, or at
+another version, is refused at startup with a message saying what to change.
+
 <table>
 <tr><th>YAML — <code>configuration.yaml</code></th><th>TOML — <code>configuration.toml</code></th></tr>
 <tr valign="top"><td>
 
 ```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-server/schemas/configuration.v2.schema.json
+schema_version: 2
+
 inventory:
   config_path: inventory.yaml
   # runtime_config_path: inventory.state.yaml
@@ -460,6 +472,9 @@ http:
 </td><td>
 
 ```toml
+#:schema https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-server/schemas/configuration.v2.schema.json
+schema_version = 2
+
 [inventory]
 config_path = "inventory.toml"
 # runtime_config_path = "inventory.state.toml"
@@ -572,16 +587,41 @@ How the write side drains its outbox.
 | `poll_ms`      | `250`   | Floor on how long an accepted write waits before a device hears about it.       |
 | `max_attempts` | `3`     | Total tries, not retries — `1` means a write that fails once is not re-attempted. |
 
-#### `defaults`
+#### `schema_version`
 
-A flat fallback section for anything the sections above leave unset —
-`interval_secs`, `fields`, `host`, and `port`:
+The layout of the document. `2` is the only version this build reads, and the
+key cannot be set from the environment: the version describes the file.
 
-```yaml
-defaults:
-  interval_secs: 60
-  port: 9000
-```
+The document has a JSON Schema, so an editor can check the file while you
+write it. Point the file at it with a modeline, `# yaml-language-server:
+$schema=<url>` in YAML or `#:schema <url>` in TOML, with `<url>` being
+`https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-server/schemas/configuration.v2.schema.json`.
+
+Like the inventory's, the schema is generated from the Rust types the loader
+reads with, and its descriptions are those types' doc comments, the same text
+`--env-schema` prints. After changing a config type, regenerate it with
+`nix run .#update-server-config-schema` (or, without Nix,
+`UPDATE_SCHEMA=1 cargo test -p sismatic-server --lib published_schema`) and
+commit the result; the test fails until the committed file matches.
+
+**Migrating from the unversioned layout.** Before version 2 the document had no
+`schema_version` and an optional `defaults` table that repeated four keys as
+fallbacks. Add `schema_version: 2` and move each `defaults` key into its own
+section:
+
+| Was                       | Now                  |
+| ------------------------- | -------------------- |
+| `defaults.interval_secs`  | `sync.interval_secs` |
+| `defaults.fields`         | `sync.fields`        |
+| `defaults.host`           | `http.host`          |
+| `defaults.port`           | `http.port`          |
+
+If a section already set the key, the section's value was the one in force, and
+the `defaults` entry can simply be deleted. The same goes for the environment:
+`SISMATIC_SERVER__DEFAULTS__*` becomes `SISMATIC_SERVER__SYNC__*` or
+`SISMATIC_SERVER__HTTP__*`. A `POST /v1/config/reload` that finds an old file on
+disk answers `409` with `code: unsupported_schema_version` and keeps running
+under the settings it had.
 
 ### Inventory
 
@@ -778,6 +818,8 @@ SISMATIC_SERVER__HTTP__PORT=8080
 
 `SISMATIC_SERVER__CONFIG` is the one variable that is not a config key: it names
 *which* document to load, so it must be answered before there is a document to look in.
+The reverse also holds for one key: `schema_version` has no variable, because it
+describes the file's layout and the environment has none.
 
 The list above is a sample, not the surface. The surface is derived from the
 config type itself, so the binary can print it:
@@ -812,7 +854,7 @@ Most specific wins, and every layer is optional. For the host and the port:
 
 1. `--host` / `--port` on the command line
 2. `SISMATIC_SERVER__HTTP__HOST` / `SISMATIC_SERVER__HTTP__PORT`
-3. `http:` in the file, then `defaults:`
+3. `http:` in the file
 4. the built-in constant
 
 Which file to read follows the same shape: `-c/--config-path`, then
@@ -906,11 +948,13 @@ a sidecar watching the mount or a `kubectl exec` in a rollout hook will do.
 | ------ | ---------------------------------------------------------------------------------------------- |
 | `200`  | Applied. The body is every setting as it now stands.                                            |
 | `400`  | The file parsed but a value could not be applied. Nothing was reloaded.                         |
-| `409`  | `http` or an `inventory` path moved. Those need a restart, so nothing was reloaded — roll the deployment. |
+| `409`  | `code: conflict`: `http` or an `inventory` path moved. Those need a restart, so nothing was reloaded — roll the deployment. |
+| `409`  | `code: unsupported_schema_version`: the file states a `schema_version` this build does not read, or none. Nothing was reloaded — fix the file and reload again. |
 | `500`  | The file could not be read or parsed. The server keeps running under the settings it had.       |
 
-The `409` is the one worth automating around: it is the ConfigMap telling you this
-particular change is a rolling restart rather than a reload.
+The `409 conflict` is the one worth automating around: it is the ConfigMap telling
+you this particular change is a rolling restart rather than a reload. Tell the two
+`409`s apart by `code`, not by the message.
 
 > [!WARNING]
 > There is no authentication in front of `/v1/config` yet, and unlike the rest of the
