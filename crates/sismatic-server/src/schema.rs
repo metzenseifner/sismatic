@@ -324,10 +324,7 @@ fn leaf(
     // Think: the variable is the prefix, then the path upper-cased with `.` replaced by the
     // separator, the same mapping `env_source` reads.
     let path = path.join(".");
-    let var = format!(
-        "{ENV_PREFIX}{ENV_SEPARATOR}{}",
-        path.to_uppercase().replace('.', ENV_SEPARATOR)
-    );
+    let var = crate::configuration::env_var(&path);
     EnvKey {
         path,
         var,

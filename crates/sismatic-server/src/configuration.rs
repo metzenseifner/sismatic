@@ -1170,6 +1170,115 @@ impl ConfigSource {
     pub fn load_with_env(&self, env: EnvSource) -> Result<ServerConfig, LoadError> {
         Ok(get_configuration_with_env(&self.path, env)?.with_overrides(self.overrides.clone()))
     }
+
+    /// Which layer named each inventory path — the startup log's answer to
+    /// "why is it reading *that* file?".
+    ///
+    /// # Errors
+    ///
+    /// Whatever the `config` crate makes of an unreadable file or environment;
+    /// in practice [`load`](Self::load) has already succeeded on the same inputs.
+    pub fn inventory_origins(&self) -> Result<InventoryOrigins, LoadError> {
+        self.inventory_origins_with_env(&env_source())
+    }
+
+    /// [`inventory_origins`](Self::inventory_origins) against an explicit
+    /// environment, for the reason [`get_configuration_with_env`] exists.
+    ///
+    /// # Errors
+    ///
+    /// As [`inventory_origins`](Self::inventory_origins).
+    pub fn inventory_origins_with_env(
+        &self,
+        env: &EnvSource,
+    ) -> Result<InventoryOrigins, LoadError> {
+        inventory_origins(
+            config::File::from(self.path.as_path()),
+            env,
+            &self.overrides,
+        )
+    }
+}
+
+/// The config key `inventory.config_path`, as the file and the environment spell it.
+pub const INVENTORY_CONFIG_PATH_KEY: &str = "inventory.config_path";
+/// The config key `inventory.runtime_config_path`.
+pub const INVENTORY_RUNTIME_CONFIG_PATH_KEY: &str = "inventory.runtime_config_path";
+
+/// The environment variable that reaches config key `key` (dotted path), by
+/// the one naming rule [`env_source`] reads: prefix, then the path upper-cased
+/// with `.` replaced by the separator.
+#[must_use]
+pub fn env_var(key: &str) -> String {
+    format!(
+        "{ENV_PREFIX}{ENV_SEPARATOR}{}",
+        key.to_uppercase().replace('.', ENV_SEPARATOR)
+    )
+}
+
+/// The layer that settled one setting, most specific first — the same order
+/// the layers win in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// Typed on the command line.
+    Flag,
+    /// A `SISMATIC_SERVER__…` environment variable.
+    Environment,
+    /// Written in the server config file.
+    File,
+    /// Nothing named it; the built-in default (or, for an optional setting, unset).
+    Default,
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Origin::Flag => "flag",
+            Origin::Environment => "environment",
+            Origin::File => "file",
+            Origin::Default => "default",
+        })
+    }
+}
+
+/// Where each inventory path came from. See [`ConfigSource::inventory_origins`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InventoryOrigins {
+    pub config_path: Origin,
+    pub runtime_config_path: Origin,
+}
+
+/// Ask each layer, in precedence order, whether it names the key.
+///
+/// Reads the very sources [`raw_config`] merges — the same [`EnvSource`], so
+/// `ignore_empty` and the prefix rule cannot be re-spelled differently here —
+/// but one at a time rather than merged, since merging is what erases the
+/// answer. Generic over the file source so tests can feed text.
+fn inventory_origins(
+    file: impl config::Source + Send + Sync + 'static,
+    env: &EnvSource,
+    overrides: &Overrides,
+) -> Result<InventoryOrigins, LoadError> {
+    let file = config::Config::builder().add_source(file).build()?;
+    let env = config::Source::collect(env)?;
+    let layer = |key: &str| {
+        if env.contains_key(key) {
+            Origin::Environment
+        } else if file.get::<config::Value>(key).is_ok() {
+            Origin::File
+        } else {
+            Origin::Default
+        }
+    };
+    Ok(InventoryOrigins {
+        config_path: if overrides.inventory_config_path.is_some() {
+            Origin::Flag
+        } else {
+            layer(INVENTORY_CONFIG_PATH_KEY)
+        },
+        // No flag reaches it; see `with_overrides`.
+        runtime_config_path: layer(INVENTORY_RUNTIME_CONFIG_PATH_KEY),
+    })
 }
 
 /// Why a patch was not applied.
@@ -2523,6 +2632,71 @@ mod tests {
             &[("SISMATIC_SERVER__HTTP__HOST", "")],
         );
         assert_eq!(cfg.http.host, "0.0.0.0");
+    }
+
+    /// [`inventory_origins`] over config text, an environment, and an optional flag.
+    fn origins(text: &str, vars: &[(&str, &str)], flag: Option<&str>) -> InventoryOrigins {
+        inventory_origins(
+            config::File::from_str(text, config::FileFormat::Yaml),
+            &env(vars),
+            &Overrides {
+                inventory_config_path: flag.map(PathBuf::from),
+                ..Overrides::default()
+            },
+        )
+        .expect("origins")
+    }
+
+    #[test]
+    fn inventory_origins_follow_the_precedence_the_loader_applies() {
+        let file = "inventory:\n  config_path: a.toml\n  runtime_config_path: s.toml\n";
+        let var = env_var(INVENTORY_CONFIG_PATH_KEY);
+        let state_var = env_var(INVENTORY_RUNTIME_CONFIG_PATH_KEY);
+
+        assert_eq!(
+            origins("", &[], None),
+            InventoryOrigins {
+                config_path: Origin::Default,
+                runtime_config_path: Origin::Default,
+            }
+        );
+        assert_eq!(
+            origins(file, &[], None),
+            InventoryOrigins {
+                config_path: Origin::File,
+                runtime_config_path: Origin::File,
+            }
+        );
+        assert_eq!(
+            origins(file, &[(&var, "b.toml"), (&state_var, "t.toml")], None),
+            InventoryOrigins {
+                config_path: Origin::Environment,
+                runtime_config_path: Origin::Environment,
+            }
+        );
+        assert_eq!(
+            origins(file, &[(&var, "b.toml")], Some("c.toml")).config_path,
+            Origin::Flag
+        );
+    }
+
+    #[test]
+    fn an_empty_variable_is_not_reported_as_the_origin() {
+        // `ignore_empty` drops it from the merge, so it must not be credited here.
+        let var = env_var(INVENTORY_CONFIG_PATH_KEY);
+        assert_eq!(
+            origins("inventory:\n  config_path: a.toml\n", &[(&var, "")], None).config_path,
+            Origin::File
+        );
+    }
+
+    #[test]
+    fn env_var_spells_the_variable_the_loader_reads() {
+        assert_eq!(
+            env_var(INVENTORY_CONFIG_PATH_KEY),
+            "SISMATIC_SERVER__INVENTORY__CONFIG_PATH"
+        );
+        assert_eq!(env_var(ENV_CONFIG_PATH_KEY), CONFIG_PATH_ENV);
     }
 
     #[test]
