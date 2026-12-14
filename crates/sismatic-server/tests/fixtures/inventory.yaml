@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/metzenseifner/sismatic/main/crates/sismatic-core/schemas/inventory.v2.schema.json
+#
+# Fixture inventory for tests/server_checks.rs. Never connected to: the tests
+# assert on the resolved config, and `run` only opens a connection when a poll
+# loop fires, which the immediate shutdown prevents.
+sismatic:
+  schema_version: 2
+
+  defaults:
+    username: admin
+    password: extron
+
+  devices:
+    - id: atrium-a
+      host: 10.0.0.7
+    - id: atrium-b
+      host: 10.9.40.12
+    - id: audimax-a
+      host: 10.10.40.12
+    - id: audimax-b
+      host: 10.10.40.13
+    - id: lecture-hall-1-a
+      host: 10.10.40.14
+    - id: lecture-hall-1-b
+      host: 10.10.40.14
+
+  groups:
+    - id: atrium
+      devices: [atrium-a, atrium-b]
+    - id: audimax
+      devices: [audimax-a, audimax-b]
+    - id: lecture-hall-1
+      devices: [lecture-hall-1-a, lecture-hall-1-b]
