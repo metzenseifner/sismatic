@@ -277,8 +277,9 @@ async fn relay_loop(
 ) {
     // Principle: recover before draining: `recover` settles what a previous process left
     // `InFlight` before the first `claim_next`, so a stranded write is never overtaken.
-    // The span's own `[INTENT_RELAY - START]` line cannot name the device —
-    // a span name is fixed at compile time — so this line does.
+    // The span's own `[INTENT_RELAY - START]` line names the device only
+    // because the server's log writer appends it (`sismatic_server::telemetry`);
+    // this line says so on its own, for any other subscriber.
     info!("intent relay for device {} started", device.id());
     recover(&device, drain.as_ref(), reconcile.as_ref()).await;
 
