@@ -135,6 +135,7 @@ use std::time::Duration;
 
 use chrono::{SecondsFormat, Utc};
 use sismatic_api_types::{Read, Timestamp};
+use sismatic_core::device_span;
 use sismatic_core::devices::auto_disabled::Refusal;
 use sismatic_core::devices::config::Uuid;
 use sismatic_core::devices::device::{Device, DeviceError};
@@ -147,7 +148,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, instrument, warn};
+use tracing::{Instrument, Level, Span, debug, info, instrument, warn};
 
 use sismatic_translate::value as dto;
 
@@ -569,6 +570,21 @@ impl Loops {
             declined,
             ..Change::default()
         };
+        // One span per device per pass, shared by every loop this pass starts on
+        // it: the device's config is on every line those loops log (see
+        // `devices::log_fields`), while the span's own start line appears once
+        // per device rather than once per field.
+        let mut spawned: BTreeMap<String, (Span, Vec<String>)> = BTreeMap::new();
+        let mut span_for = |device: &Device, field: &str| {
+            let (span, fields) = spawned.entry(device.id().to_owned()).or_insert_with(|| {
+                (
+                    device_span!(Level::INFO, "sync", device.config()),
+                    Vec::new(),
+                )
+            });
+            fields.push(field.to_owned());
+            span.clone()
+        };
         for key in &named {
             let (field, device_id) = (key.0.as_str(), key.1.as_str());
             let want = wanted.get(key).copied();
@@ -590,7 +606,7 @@ impl Loops {
                     if let Some(want) = want
                         && let Some(device) = fleet.get(device_id)
                     {
-                        self.start(key, device, want);
+                        self.start(key, device, want, span_for(device, field));
                         change.started += 1;
                         debug!(
                             field,
@@ -605,7 +621,7 @@ impl Loops {
                         && let Some(device) = fleet.get(device_id)
                     {
                         self.stop(key);
-                        self.start(key, device, want);
+                        self.start(key, device, want, span_for(device, field));
                         change.retimed += 1;
                         debug!(
                             field,
@@ -620,7 +636,7 @@ impl Loops {
                         && let Some(device) = fleet.get(device_id)
                     {
                         self.stop(key);
-                        self.start(key, device, want);
+                        self.start(key, device, want, span_for(device, field));
                         change.rebound += 1;
                         debug!(
                             field,
@@ -631,24 +647,41 @@ impl Loops {
                 }
             }
         }
+
+        // The per-device startup line, at `info` where the per-pair lines above
+        // are `debug`: one line per device names every field it now polls, which
+        // is what an operator reading a startup log wants to see per device.
+        // Entered so the line carries the device's config like the loops' do.
+        for (device, (span, fields)) in &spawned {
+            let _entered = span.enter();
+            info!(
+                fields = fields.join(","),
+                "sync polling for device {device} started for {} fields",
+                fields.len()
+            );
+        }
         change
     }
 
-    /// Start one loop for one `(field, device)` pair, under a token of its own.
-    fn start(&mut self, key: &Key, device: &Arc<Device>, want: Wanted) {
+    /// Start one loop for one `(field, device)` pair, under a token of its own,
+    /// inside `span` (the device's span; see [`Loops::converge`]).
+    fn start(&mut self, key: &Key, device: &Arc<Device>, want: Wanted, span: Span) {
         // Think: each loop gets a child of the driver's token, so `stop` cancels one pair and a
         // driver cancel still reaches every pair.
         let cancel = self.cancel.child_token();
-        self.tasks.spawn(poll_loop(
-            Arc::clone(device),
-            key.0.clone(),
-            self.write.clone(),
-            // Cloning an `Option<Arc<_>>` is a refcount bump when present and
-            // nothing when absent.
-            self.reconciler.clone(),
-            want.interval,
-            cancel.clone(),
-        ));
+        self.tasks.spawn(
+            poll_loop(
+                Arc::clone(device),
+                key.0.clone(),
+                self.write.clone(),
+                // Cloning an `Option<Arc<_>>` is a refcount bump when present and
+                // nothing when absent.
+                self.reconciler.clone(),
+                want.interval,
+                cancel.clone(),
+            )
+            .instrument(span),
+        );
         self.running.insert(
             key.clone(),
             Running {
@@ -1105,15 +1138,27 @@ fn announce(report: Report, device: &str, field: &str, error: Option<&DeviceErro
     let error = error.map(tracing::field::display);
     match report {
         Report::Silent => {}
-        Report::Onset => warn!(device, field, error, "polling this field started failing"),
-        Report::Ongoing => debug!(device, field, error, "polling this field is still failing"),
-        Report::Recovery => info!(device, field, "polling this field recovered"),
+        Report::Onset => warn!(
+            device,
+            field, error, "polling field {field} on device {device} started failing"
+        ),
+        Report::Ongoing => debug!(
+            device,
+            field, error, "polling field {field} on device {device} is still failing"
+        ),
+        Report::Recovery => info!(
+            device,
+            field, "polling field {field} on device {device} recovered"
+        ),
         // `debug`, not `warn`: a refusal repeats at the tick rate for as long as
         // the device declines the field, which is the same volume argument
         // `Ongoing` is held to. The events bounded by something an operator
         // cares about — the count reaching the threshold, the field healing —
         // are announced by the loop at `info`.
-        Report::Refusal => debug!(device, field, error, "the device refused this field"),
+        Report::Refusal => debug!(
+            device,
+            field, error, "device {device} refused field {field}"
+        ),
     }
 }
 

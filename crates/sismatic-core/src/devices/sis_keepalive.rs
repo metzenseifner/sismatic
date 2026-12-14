@@ -48,7 +48,7 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
-use tracing::{debug, instrument, warn};
+use tracing::{Instrument, debug, info, warn};
 use uuid::Uuid;
 
 use crate::protocol::instructions::query::Query;
@@ -167,7 +167,15 @@ impl SisKeepalive {
                 continue;
             }
             let uuid = device.config().uuid;
-            let task = self.handle.spawn(keep_warm(device));
+            // Opened here rather than by `#[instrument]` so it is the shared
+            // device span; see `devices::log_fields`.
+            let span = crate::device_span!(
+                tracing::Level::INFO,
+                "sis_keepalive",
+                device.config(),
+                sis_keepalive_id = %Uuid::new_v4()
+            );
+            let task = self.handle.spawn(keep_warm(device).instrument(span));
             self.warm.insert(id, Warm { device: uuid, task });
             spawned += 1;
         }
@@ -206,9 +214,10 @@ impl Drop for SisKeepalive {
 /// The loop only ends early if the interval it would wait is unset — `sis_keepalive`
 /// warms once and stops, `eager_retry` gives up after the first failed connect.
 ///
-/// The whole task runs inside one span named `sis_keepalive`, tagged with the
-/// device's id and a per-task `sis_keepalive_id` (a v4 [`Uuid`]). Every event below
-/// therefore inherits both fields, so a log backend can group one device's warm
+/// The whole task runs inside one span named `sis_keepalive`, opened by the
+/// spawner through [`device_span!`](crate::device_span): every non-credential
+/// field of the device's config, plus a per-task `sis_keepalive_id` (a v4
+/// [`Uuid`]). Every event below therefore inherits them all, so a log backend can group one device's warm
 /// and cold moments by `sis_keepalive_id` without any per-event bookkeeping. Each
 /// probe records a boolean `warm` (the SMP answered / it did not) and a `trigger`
 /// naming why we probed — `eager` for the one-shot startup connect, `periodic` for a
@@ -217,11 +226,6 @@ impl Drop for SisKeepalive {
 ///
 /// [`sis_keepalive`]: super::config::DeviceConfig::sis_keepalive
 /// [`eager_retry`]: super::config::DeviceConfig::eager_retry
-#[instrument(
-    name = "sis_keepalive",
-    skip_all,
-    fields(device = %device.id(), sis_keepalive_id = %Uuid::new_v4()),
-)]
 async fn keep_warm(device: Arc<Device>) {
     let query = Query::Firmware.instruction();
     let sis_keepalive = device.config().sis_keepalive;
@@ -230,6 +234,7 @@ async fn keep_warm(device: Arc<Device>) {
     // The first probe is the startup warm-up; every later probe is labelled by the
     // wait that scheduled it — a keepalive tick when warm, a reconnect when cold.
     let mut trigger = "eager";
+    info!("sis keepalive for device {} started", device.id());
     loop {
         // Choose the next wait from *this* probe's outcome: a warm device waits
         // `sis_keepalive` before its next keepalive tick, a cold one waits the
@@ -240,11 +245,11 @@ async fn keep_warm(device: Arc<Device>) {
         // by a window its own success is what closes. See `Device::probe`.
         let (wait, next_trigger) = match device.probe(&query).await {
             Ok(_) => {
-                debug!(warm = true, trigger, "device warm");
+                debug!(warm = true, trigger, "device {} warm", device.id());
                 (sis_keepalive, "periodic")
             }
             Err(error) => {
-                warn!(warm = false, trigger, %error, "device cold");
+                warn!(warm = false, trigger, %error, "device {} cold", device.id());
                 (eager_retry, "retry")
             }
         };

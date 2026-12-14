@@ -92,7 +92,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sismatic_server::telemetry::{get_subscriber, init_subscriber};
 
@@ -101,7 +101,10 @@ use sismatic_core::devices::config;
 use sismatic_core::devices::config::RawConfig;
 use sismatic_core::devices::placement::Placement;
 use sismatic_http_api::ApiDoc;
-use sismatic_server::configuration::{CONFIG_PATH_ENV, ConfigSource, Overrides, ServerConfig};
+use sismatic_server::configuration::{
+    CONFIG_PATH_ENV, ConfigSource, INVENTORY_CONFIG_PATH_KEY, INVENTORY_RUNTIME_CONFIG_PATH_KEY,
+    InventoryOrigins, Origin, Overrides, ServerConfig, env_var,
+};
 use sismatic_server::run;
 use sismatic_server::schema::EnvSchema;
 use tracing::{info, instrument, warn};
@@ -164,15 +167,27 @@ struct Args {
 /// Which server config file to read. Pure and total: the environment is read by
 /// the caller and passed in, so the precedence rule is a function of its
 /// arguments and testable without touching the process environment.
-fn resolve_config_path(arg: Option<PathBuf>, env: Option<OsString>) -> PathBuf {
+fn resolve_config_path(arg: Option<PathBuf>, env: Option<OsString>) -> (PathBuf, Origin) {
     // Think: flag, then environment variable, then `configuration.yaml`, the same precedence
     // as every other layer.
     /// Server config used when neither `--config` nor `SISMATIC_SERVER__CONFIG`
     /// names one.
     const DEFAULT_CONFIG_PATH: &str = "configuration.yaml";
 
-    arg.or_else(|| env.map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH))
+    // The origin travels with the path so the startup log can say which layer
+    // answered — the first thing to ask of a server reading the wrong file.
+    arg.map(|path| (path, Origin::Flag))
+        .or_else(|| env.map(|var| (PathBuf::from(var), Origin::Environment)))
+        .unwrap_or_else(|| (PathBuf::from(DEFAULT_CONFIG_PATH), Origin::Default))
+}
+
+/// `path` as the process will open it, for a log reader who does not know the
+/// working directory. Lexical only: never fails on a file that is not there.
+fn absolute(path: &Path) -> String {
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_owned())
+        .display()
+        .to_string()
 }
 
 /// Report a usage problem the way clap reports a bad flag — the message, then
@@ -222,7 +237,8 @@ async fn main() -> Result<(), std::io::Error> {
     // Read by hand rather than through the config layer, because it decides
     // which document that layer reads. The name comes from `configuration` so
     // the one variable answered here and the one dropped there cannot drift.
-    let config_path = resolve_config_path(args.config_path, std::env::var_os(CONFIG_PATH_ENV));
+    let (config_path, config_origin) =
+        resolve_config_path(args.config_path, std::env::var_os(CONFIG_PATH_ENV));
 
     // Asked before the read rather than recovered from it afterwards: the
     // `config` crate reports a missing file as a `Foreign` error wrapping an
@@ -234,6 +250,18 @@ async fn main() -> Result<(), std::io::Error> {
         Ok(false) => exit_with_help(format_args!("no config file at {}", config_path.display())),
         Err(e) => exit_with_help(format_args!("cannot reach {}: {e}", config_path.display())),
     }
+
+    info!(
+        config_path = %config_path.display(),
+        absolute_path = %absolute(&config_path),
+        origin = %config_origin,
+        named_by = match config_origin {
+            Origin::Flag => "--config-path",
+            Origin::Environment => CONFIG_PATH_ENV,
+            _ => "built-in default",
+        },
+        "reading server config"
+    );
 
     // Both layers above the document, bound together and kept: the file to read,
     // and the flags to fold in over it. Kept rather than consumed because
@@ -259,7 +287,13 @@ async fn main() -> Result<(), std::io::Error> {
         .load()
         .unwrap_or_else(|e| panic!("reading server config {}: {e}", source.path.display()));
 
-    let devices = load_device_set(&cfg);
+    // Only for the log, so a failure to work it out is reported rather than fatal:
+    // the load above has already read the same inputs successfully.
+    let origins = source
+        .inventory_origins()
+        .inspect_err(|e| warn!(error = %e, "could not tell which layer named the inventory paths"))
+        .ok();
+    let devices = load_device_set(&cfg, origins);
 
     // Not part of `ConfigSource`: these place the *devices*, not the server, and
     // no file or environment layer names them — they exist to run a production
@@ -346,35 +380,87 @@ async fn shutdown_signal() {
 /// route that undoes it. A log line is a poor substitute for the surprise not
 /// happening — which is why the setting is unset by default, and why a
 /// deployment that never turns it on can never reach this branch.
-fn load_device_set(cfg: &ServerConfig) -> RawConfig {
+fn load_device_set(cfg: &ServerConfig, origins: Option<InventoryOrigins>) -> RawConfig {
     // Think: persisted runtime state wins over the devices file when it exists, and a `warn`
-    // says so, naming the reset route that adopts the file again.
-    if let Some(state) = &cfg.inventory.runtime_config_path
-        && state.exists()
-    {
-        warn!(
+    // says so, naming the reset route that adopts the file again. Every other branch
+    // is an `info` naming the file read, the layer that named it, and what was not used.
+    let inventory = &cfg.inventory.config_path;
+    let inventory_origin = origins.map(|o| o.config_path);
+    let inventory_named_by = named_by(
+        inventory_origin,
+        Some("--inventory-config-path"),
+        INVENTORY_CONFIG_PATH_KEY,
+    );
+    let runtime_origin = origins.map(|o| o.runtime_config_path);
+    let runtime_named_by = named_by(runtime_origin, None, INVENTORY_RUNTIME_CONFIG_PATH_KEY);
+
+    match &cfg.inventory.runtime_config_path {
+        None => info!(
+            origin = %display_origin(runtime_origin),
+            "no runtime inventory state configured ({INVENTORY_RUNTIME_CONFIG_PATH_KEY} unset); \
+             device changes made through the API are not persisted"
+        ),
+        Some(state) if state.exists() => {
+            warn!(
+                runtime_config_path = %state.display(),
+                runtime_absolute_path = %absolute(state),
+                runtime_origin = %display_origin(runtime_origin),
+                runtime_named_by = %runtime_named_by,
+                config_path = %inventory.display(),
+                config_origin = %display_origin(inventory_origin),
+                config_named_by = %inventory_named_by,
+                used = true,
+                "loading the device set from persisted runtime state; the devices file is \
+                 NOT being read. POST /v1/inventory/reset adopts it again"
+            );
+            return config::load_raw(state).unwrap_or_else(|e| {
+                panic!("loading persisted device state {}: {e}", state.display())
+            });
+        }
+        Some(state) => info!(
             runtime_config_path = %state.display(),
-            config_path = %cfg.inventory.config_path.display(),
-            "loading the device set from persisted runtime state; the devices file is \
-             NOT being read. POST /v1/inventory/reset adopts it again"
-        );
-        return config::load_raw(state)
-            .unwrap_or_else(|e| panic!("loading persisted device state {}: {e}", state.display()));
+            runtime_absolute_path = %absolute(state),
+            origin = %display_origin(runtime_origin),
+            named_by = %runtime_named_by,
+            used = false,
+            "runtime inventory state configured but not present yet; reading the devices \
+             file, and the first API change to the device set will write this file"
+        ),
     }
 
-    config::load_raw(&cfg.inventory.config_path).unwrap_or_else(|e| {
-        panic!(
-            "loading devices config {}: {e}",
-            cfg.inventory.config_path.display()
-        )
-    })
+    info!(
+        config_path = %inventory.display(),
+        absolute_path = %absolute(inventory),
+        origin = %display_origin(inventory_origin),
+        named_by = %inventory_named_by,
+        "reading the device set from the devices file"
+    );
+    config::load_raw(inventory)
+        .unwrap_or_else(|e| panic!("loading devices config {}: {e}", inventory.display()))
+}
+
+/// An origin for a log field; `unknown` when it could not be worked out.
+fn display_origin(origin: Option<Origin>) -> String {
+    origin.map_or_else(|| "unknown".to_owned(), |o| o.to_string())
+}
+
+/// The exact thing an operator would change to move a path: the flag, the
+/// variable, or the key in the config file — the log line's "named by".
+fn named_by(origin: Option<Origin>, flag: Option<&str>, key: &str) -> String {
+    match origin {
+        Some(Origin::Flag) => flag.unwrap_or("flag").to_owned(),
+        Some(Origin::Environment) => env_var(key),
+        Some(Origin::File) => format!("{key} in the server config file"),
+        Some(Origin::Default) => "built-in default".to_owned(),
+        None => "unknown".to_owned(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn resolve(arg: Option<&str>, env: Option<&str>) -> PathBuf {
+    fn resolve(arg: Option<&str>, env: Option<&str>) -> (PathBuf, Origin) {
         resolve_config_path(arg.map(PathBuf::from), env.map(OsString::from))
     }
 
@@ -382,7 +468,7 @@ mod tests {
     fn the_cli_argument_wins_over_every_layer_below_it() {
         assert_eq!(
             resolve(Some("/etc/one-off.yaml"), Some("/etc/deployment.yaml")),
-            PathBuf::from("/etc/one-off.yaml")
+            (PathBuf::from("/etc/one-off.yaml"), Origin::Flag)
         );
     }
 
@@ -390,12 +476,15 @@ mod tests {
     fn the_environment_answers_when_the_cli_names_nothing() {
         assert_eq!(
             resolve(None, Some("/etc/deployment.yaml")),
-            PathBuf::from("/etc/deployment.yaml")
+            (PathBuf::from("/etc/deployment.yaml"), Origin::Environment)
         );
     }
 
     #[test]
     fn the_built_in_default_answers_when_neither_layer_does() {
-        assert_eq!(resolve(None, None), PathBuf::from("configuration.yaml"));
+        assert_eq!(
+            resolve(None, None),
+            (PathBuf::from("configuration.yaml"), Origin::Default)
+        );
     }
 }
