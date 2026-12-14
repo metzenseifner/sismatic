@@ -21,10 +21,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{SecondsFormat, Utc};
 use sismatic_api_types::{BatchId, Intent, ReadValue, Timestamp, WriteId, WriteRecord};
+use sismatic_core::device_span;
 use sismatic_core::devices::config::Uuid;
 use sismatic_core::devices::device::Device;
 use sismatic_core::devices::group::DeviceGroup;
@@ -35,10 +36,10 @@ use sismatic_store::outbox::{Claim, DynReconcile, DynWriteDrain, Outcome, Reconc
 use sismatic_translate::intent as translate;
 use sismatic_translate::value as dto;
 use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::task::{self, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, instrument, warn};
+use tracing::{Instrument, Level, info, instrument, warn};
 
 /// How often an idle relay task looks for work.
 ///
@@ -96,6 +97,12 @@ pub struct RelayHandle {
     cancel: CancellationToken,
     /// One entry per device with a task running, keyed by device id.
     running: BTreeMap<String, Running>,
+    /// Which device each task serves, by tokio task id. A task that panicked
+    /// hands back only a `JoinError`, which names the task and not the device;
+    /// this is how its warning names the device anyway. Kept apart from
+    /// [`running`](Self::running) because a stopped task leaves that map at
+    /// once but may finish — or fail — after it.
+    task_devices: HashMap<task::Id, String>,
     /// Everything needed to start another task. Held rather than passed to
     /// [`apply`](Self::apply), because a fleet change says only *which* devices
     /// exist — the drain and the rate are properties of the deployment and have
@@ -133,9 +140,15 @@ impl RelayHandle {
     ///
     /// [`uuid`]: sismatic_core::devices::config::DeviceConfig::uuid
     pub fn apply(&mut self) -> RelayChange {
-        while let Some(joined) = self.tasks.try_join_next() {
+        while let Some(joined) = self.tasks.try_join_next_with_id() {
+            let task = match &joined {
+                Ok((task, ())) => *task,
+                Err(err) => err.id(),
+            };
+            let device = self.task_devices.remove(&task);
             if let Err(err) = joined {
-                warn!(%err, "a relay loop ended abnormally");
+                let device = device.as_deref().unwrap_or("unknown");
+                warn!(device, %err, "intent relay for device {device} ended abnormally");
             }
         }
 
@@ -179,14 +192,22 @@ impl RelayHandle {
             }
             let uuid = device.config().uuid;
             let cancel = self.cancel.child_token();
-            self.tasks.spawn(relay_loop(
-                device,
-                Arc::clone(&self.registry),
-                self.drain.clone(),
-                self.reconcile.clone(),
-                self.poll.clone(),
-                cancel.clone(),
-            ));
+            // The span is opened here rather than by `#[instrument]` so it is
+            // the shared device span: every non-credential config field, under
+            // the names every per-device task uses. See `devices::log_fields`.
+            let span = device_span!(Level::INFO, "intent_relay", device.config());
+            let task = self.tasks.spawn(
+                relay_loop(
+                    device,
+                    Arc::clone(&self.registry),
+                    self.drain.clone(),
+                    self.reconcile.clone(),
+                    self.poll.clone(),
+                    cancel.clone(),
+                )
+                .instrument(span),
+            );
+            self.task_devices.insert(task.id(), id.clone());
             self.running.insert(
                 id,
                 Running {
@@ -215,6 +236,7 @@ pub fn spawn(
         tasks: JoinSet::new(),
         cancel: CancellationToken::new(),
         running: BTreeMap::new(),
+        task_devices: HashMap::new(),
         registry,
         drain,
         reconcile,
@@ -245,7 +267,6 @@ pub fn spawn(
 /// re-pace is a value it can pick up itself, where a replaced device means this
 /// task is holding the wrong `Arc<Device>` and only something outside it can fix
 /// that.
-#[instrument(name = "intent_relay", skip_all, fields(device = %device.id()))]
 async fn relay_loop(
     device: Arc<Device>,
     registry: Arc<Registry>,
@@ -256,6 +277,9 @@ async fn relay_loop(
 ) {
     // Principle: recover before draining: `recover` settles what a previous process left
     // `InFlight` before the first `claim_next`, so a stranded write is never overtaken.
+    // The span's own `[INTENT_RELAY - START]` line cannot name the device —
+    // a span name is fixed at compile time — so this line does.
+    info!("intent relay for device {} started", device.id());
     recover(&device, drain.as_ref(), reconcile.as_ref()).await;
 
     // Whether anyone can still publish a rate. A closed channel is a deployment
@@ -289,7 +313,7 @@ async fn relay_loop(
             }
         }
     }
-    info!("relay loop stopped");
+    info!("intent relay for device {} stopped", device.id());
 }
 
 /// Claim whatever is next for this device, run it, settle it. Returns whether
@@ -348,7 +372,7 @@ async fn dispatch_alone(
             Err(err) => Outcome::Failed(err.to_string()),
         },
     };
-    report(drain, record.id, outcome).await;
+    report(drain, &record.device, record.id, outcome).await;
 }
 
 /// Every member of a batch, as one group run.
@@ -376,6 +400,13 @@ async fn dispatch_batch(
     let Some(first) = records.first() else {
         return;
     };
+    // Every member, for the warnings below: a batch is about all of them, and
+    // the span's `device` is only the member whose loop happened to claim it.
+    let devices = records
+        .iter()
+        .map(|record| record.device.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
 
     // Translated once: every row of a batch carries the same intent, because
     // they were expanded from one request. A per-record translation would be
@@ -384,7 +415,7 @@ async fn dispatch_batch(
     let instruction = match translate::to_instruction(&first.intent) {
         Ok(instruction) => instruction,
         Err(err) => {
-            warn!(%batch, %err, "a batch could not be translated");
+            warn!(%batch, devices, %err, "batch {batch} for devices {devices} could not be translated");
             settle_all(drain, &records, |_| Outcome::Failed(err.to_string())).await;
             return;
         }
@@ -401,7 +432,12 @@ async fn dispatch_batch(
                 // part of a device group under a policy that may well have been
                 // `FailBatch`.
                 let reason = format!("member '{}' is not in the registry", record.device);
-                warn!(%batch, reason, "a batch names a device the registry does not hold");
+                warn!(
+                    %batch,
+                    devices,
+                    reason,
+                    "batch {batch} for devices {devices} names a device the registry does not hold"
+                );
                 settle_all(drain, &records, |_| Outcome::Failed(reason.clone())).await;
                 return;
             }
@@ -428,7 +464,12 @@ async fn dispatch_batch(
             // members that succeeded *did* run, and reporting them as failed
             // would tell an operator to restart a recorder that is already
             // recording.
-            warn!(%batch, %error, "a group write failed for at least one member");
+            warn!(
+                %batch,
+                devices,
+                %error,
+                "batch {batch} for devices {devices} failed for at least one member"
+            );
             let failed: BTreeMap<&str, String> = error
                 .failures
                 .iter()
@@ -455,20 +496,34 @@ async fn settle_all(
     outcome_for: impl Fn(&WriteRecord) -> Outcome,
 ) {
     for record in records {
-        report(drain, record.id.clone(), outcome_for(record)).await;
+        report(
+            drain,
+            &record.device,
+            record.id.clone(),
+            outcome_for(record),
+        )
+        .await;
     }
 }
 
 /// Record one outcome, warning about the failure and about a failure to record
 /// it — two different problems that would otherwise share a line.
-async fn report(drain: &dyn WriteDrain, id: WriteId, outcome: Outcome) {
+///
+/// `device` is the record's own device rather than the loop's: in a batch, the
+/// loop that claimed it is one member of several.
+async fn report(drain: &dyn WriteDrain, device: &str, id: WriteId, outcome: Outcome) {
     // Think: two warnings on purpose: one for the failed write, one for a failure to record
     // the outcome, so the two problems never share a log line.
     if let Outcome::Failed(ref reason) = outcome {
-        warn!(write = %id, reason, "write failed");
+        warn!(device, write = %id, reason, "write {id} to device {device} failed");
     }
-    if let Err(err) = drain.settle(id, outcome, now()).await {
-        warn!(%err, "could not record the outcome of a write");
+    if let Err(err) = drain.settle(id.clone(), outcome, now()).await {
+        warn!(
+            device,
+            write = %id,
+            %err,
+            "could not record the outcome of write {id} to device {device}"
+        );
     }
 }
 
@@ -498,7 +553,10 @@ async fn recover(device: &Device, drain: &dyn WriteDrain, reconcile: &dyn Reconc
     // Principle: at-most-once effect (idempotence by intent): writes that are safe to repeat are
     // replayed, lifecycle verbs are settled from one read of the device, and a reboot is failed.
     let Ok(stranded) = drain.in_flight(device.id().to_string()).await else {
-        warn!("could not read the writes left in flight by a previous process");
+        warn!(
+            "could not read the writes a previous process left in flight for device {}",
+            device.id()
+        );
         return;
     };
     if stranded.is_empty() {
@@ -506,7 +564,8 @@ async fn recover(device: &Device, drain: &dyn WriteDrain, reconcile: &dyn Reconc
     }
     warn!(
         stranded = stranded.len(),
-        "writes were left in flight by a previous process"
+        "writes for device {} were left in flight by a previous process",
+        device.id()
     );
 
     // One exchange for the whole batch: every decision below reads the same
@@ -552,7 +611,11 @@ async fn recover(device: &Device, drain: &dyn WriteDrain, reconcile: &dyn Reconc
             ),
         };
         if let Err(err) = drain.settle(record.id, outcome, now()).await {
-            warn!(%err, "could not settle a write left in flight");
+            warn!(
+                %err,
+                "could not settle a write left in flight for device {}",
+                device.id()
+            );
         }
     }
 }
