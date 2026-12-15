@@ -1,0 +1,81 @@
+# Rejects commit messages whose shell quoting went wrong, before they reach
+# main and release-plz copies them into every CHANGELOG.
+#
+# The failure this exists for: `git commit -m "subject" -m "BREAKING CHANGE: ..."`
+# with the quoting lost, which put the whole command line into the subject of
+# f1ee40b; the PR title was taken from that subject and became the squash
+# commit a74cbaa (#97). release-plz parses only the message, so it put
+# `..." -m "BREAKING CHANGE: ...` into three CHANGELOGs in release PR #96.
+# release-plz.toml's `commit_preprocessors` repair those two commits; this
+# workflow stops new ones.
+#
+# Why not `nix flake check`: the flake is evaluated from a source snapshot with
+# no `.git`, so no check there can read a commit message. This needs the
+# history, and the PR title, which exists only in the event payload.
+#
+# Why a workflow of its own rather than a job in pipeline.yml: the squash
+# commit's subject is the PR *title*, and editing a title fires
+# `pull_request: edited`. Re-running the full pipeline on every title edit is
+# too costly, and without `edited` a fixed title would leave a stale red check.
+# This workflow is cheap enough to run on every edit.
+#
+# Required status: add the "Commit messages" context to the branch ruleset next
+# to "All checks passed". pipeline.yml's gate cannot wait on a job in another
+# workflow.
+name: Commit messages
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Commit messages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check PR title and commit subjects
+        env:
+          # Passed through env, never interpolated into the script: the title
+          # is user input.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          status=0
+          # One subject line in, zero or more error lines out.
+          lint() {
+            local where=$1 subject=$2
+            # The literal seam a second `-m` leaves when quoting breaks: a quote,
+            # `-m`, a quote. A bare `-m "x"` is left alone, so a subject that
+            # documents `git commit -m "..."` still passes.
+            if [[ $subject == *'" -m "'* || $subject == *"' -m '"* ]]; then
+              echo "::error::$where: subject contains a stray \`-m\` argument (shell quoting broke): $subject"
+              status=1
+            fi
+            # A footer belongs after a blank line, never in the subject. With it
+            # there, release-plz prints the footer as part of the changelog bullet.
+            if [[ $subject == *'BREAKING CHANGE'* || $subject == *'BREAKING-CHANGE'* ]]; then
+              echo "::error::$where: subject contains a BREAKING CHANGE footer; put it in the body after a blank line: $subject"
+              status=1
+            fi
+          }
+          lint "PR title" "$PR_TITLE"
+          while IFS=$'\t' read -r sha subject; do
+            lint "commit ${sha:0:8}" "$subject"
+          done < <(git log --no-merges --format='%H%x09%s' "$BASE_SHA..$HEAD_SHA")
+          if [[ $status -eq 0 ]]; then
+            echo "PR title and $(git rev-list --no-merges --count "$BASE_SHA..$HEAD_SHA") commit subject(s) are clean."
+          fi
+          exit "$status"

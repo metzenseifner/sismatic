@@ -1505,6 +1505,7 @@
                 # then joins this list.
                 expectedReleased = [
                   "sismatic-api-types"
+                  "sismatic-catalog-macros"
                   "sismatic-cli"
                   "sismatic-core"
                   "sismatic-http-api"
@@ -1514,6 +1515,7 @@
                   "sismatic-store"
                   "sismatic-store-memory"
                   "sismatic-sync"
+                  "sismatic-translate"
                 ];
                 actualReleased = map (p: p.name) (builtins.filter isReleased entries);
                 newlyReleased = lib.subtractLists expectedReleased actualReleased;

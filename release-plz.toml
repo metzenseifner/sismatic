@@ -66,7 +66,7 @@ git_release_enable = false
 # `sismatic-core-v0.2.17` tags — this is the pattern pipeline.yml matches.
 #
 # Carrying no `{{ package }}`, this template matches `v{current}` for *every*
-# member under git_only. That is exactly what gives all ten a diff baseline, and
+# member under git_only. That is exactly what gives all twelve a diff baseline, and
 # it is also the one footgun this file has already fired: a crate added *after*
 # the last tag matches it too, and release-plz goes looking for that crate in a
 # worktree checked out there. That is what wedged main when sismatic-intent-relay
@@ -75,6 +75,50 @@ git_release_enable = false
 # two-step procedure for adding a crate is below.
 # See docs/Release-Plz-Package-Baselines.md.
 git_tag_name = "v{{ version }}"
+
+# The default PR body, with one change: a package's changelog section is shown
+# only when it is the section for *this* release. A member with no commits of
+# its own since the last tag gets the shared version bump but no new CHANGELOG
+# entry, and release-plz then fills `release.title`/`release.changelog` with
+# the newest section it finds in the file, which is a stale one. Release PR #96
+# showed sismatic-store's 0.10.0 notes under a 1.0.0 -> 2.0.0 bump that way.
+# Freshness is decided by the title naming `[next_version]`, the heading the
+# keep-a-changelog template writes. Such a member is listed in the summary with
+# a note instead. Everything else is release-plz 0.4.3's default template.
+pr_body = """
+{% set changes %}
+{%- for release in releases %}
+{%- if release.title and release.changelog and ("[" ~ release.next_version ~ "]") in release.title %}{% if releases | length > 1 %}
+## `{{ release.package }}`
+{% endif %}
+<blockquote>
+
+## {{ release.title }}
+
+{{ release.changelog }}
+</blockquote>{% endif %}
+{% endfor %}
+{% endset %}
+
+## 🤖 New release
+{% for release in releases %}
+* `{{ release.package }}`: {% if release.previous_version and release.previous_version != release.next_version %}{{ release.previous_version }} -> {% endif %}{{ release.next_version }}{% if release.semver_check == "incompatible" %} (⚠ API breaking changes){% elif release.semver_check == "compatible" %} (✓ API compatible changes){% endif %}{% if not (release.title and ("[" ~ release.next_version ~ "]") in release.title) %} (no changes of its own; follows the workspace version){% endif %}
+{%- endfor %}
+{%- for release in releases %}{% if release.breaking_changes %}
+
+### ⚠ `{{ release.package }}` breaking changes
+
+```text
+{{ release.breaking_changes }}
+```{% endif %}{% endfor %}
+{% if changes %}
+<details><summary><i><b>Changelog</b></i></summary><p>
+{{ changes }}
+</p></details>
+{% endif %}
+---
+This PR was generated with [release-plz](https://github.com/release-plz/release-plz/).
+"""
 
 # Every member is released (`release` defaults to true), and every member
 # therefore keeps the workspace-shaped template above. Both halves of that are
@@ -100,14 +144,14 @@ git_tag_name = "v{{ version }}"
 # released member pays for its own `cargo package --workspace` run. It does not.
 # release-plz caches the reconstructed worktree *per release commit*
 # (`reconstructed_workspaces` in next_ver.rs), and the workspace-shaped template
-# means all ten members resolve to the same `v{version}` tag — so the packaging
+# means all twelve members resolve to the same `v{version}` tag — so the packaging
 # pass runs once no matter how many members are released. Measured on 0.3.165
 # over this workspace at v0.7.1: one `cargo package --allow-dirty --workspace
 # --no-verify` (11.5s) and nine cache hits, ~75ms each, 15s for the whole
 # `update`. Going from three released members to ten cost about half a second.
 #
 # The proposed version is also still one number, because `version_group` below
-# collapses all ten votes into the highest one, and there is still exactly one
+# collapses all twelve votes into the highest one, and there is still exactly one
 # tag, because `git_tag_enable` stays off everywhere but sismatic-core. What
 # does grow is the changelog surface: every member now carries a CHANGELOG.md,
 # and a member that saw no commits of its own gets a version bump with no
@@ -255,19 +299,54 @@ name = "sismatic-intent-relay"
 semver_check = false
 version_group = "sismatic"
 
-# Step one of the two-step procedure for adding a crate (see the top of this
-# file): ship unreleased with a scoped template, so no `v*` tag can match it and
-# release-plz never looks for it in a worktree checked out at a tag that
-# predates it. Promote it, and add it to `expectedReleased` in flake.nix, in a
-# follow-up PR once a release tag containing it exists.
+# Step two of the two-step procedure for adding a crate (see the top of this
+# file): both crates exist at v1.0.0, so they are promoted to released members
+# on the workspace-shaped template. Before this, the shared workspace version
+# still bumped them while release-plz left them out of the PR summary, so
+# release PR #96 moved them to 2.0.0 without saying so.
+#
+# `semver_check = false` on both. sismatic-translate depends on
+# sismatic-api-types and sismatic-core, so its packaged baseline cannot
+# resolve (the reasoning above the sismatic-python-sdk entry).
+# sismatic-catalog-macros is a proc-macro crate: its public API is the code it
+# expands to, which cargo-semver-checks does not see, so a green check would
+# prove nothing.
 [[package]]
 name = "sismatic-catalog-macros"
-release = false
-git_tag_name = "{{ package }}-v{{ version }}"
+semver_check = false
+version_group = "sismatic"
 
-# Step one of the two-step procedure, as for sismatic-catalog-macros above:
-# unreleased with a scoped template until a release tag containing it exists.
 [[package]]
 name = "sismatic-translate"
-release = false
-git_tag_name = "{{ package }}-v{{ version }}"
+semver_check = false
+version_group = "sismatic"
+
+[changelog]
+# Repairs commit messages typed as `git commit -m "subject" -m "body"` with
+# the quoting lost, so the whole command line went into the subject:
+#
+#     feat!: versioned server config ..." -m "BREAKING CHANGE: the server ...
+#
+# f1ee40b and its squash a74cbaa (#97) on main look like that, and release-plz
+# copied the entire line, footer included, into three CHANGELOGs in release
+# PR #96. Rewriting main's history would also fix it, but at a cost. These
+# rules turn the stray `" -m "` back into the paragraph break it was meant to
+# be, so the footer parses as a real `BREAKING CHANGE:` footer again.
+#
+# Rule one handles the squash. GitHub cut the 72-column title off at
+# "BREAKI…", appended the PR number, and carried "…NG CHANGE: ..." into the
+# body. It puts the PR number back on the subject and rejoins the footer.
+# Rule two is the general case. Anything new is caught earlier, by
+# .github/workflows/commit-messages.yml.
+#
+# Rule three is release-plz's own default, restated. A non-empty
+# `commit_preprocessors` *replaces* the default list rather than extending it
+# (`apply_defaults_to_git_config`, release_plz_core/src/changelog.rs, 0.4.3),
+# and the default is what turns `(#80)` into the `([#80](.../pull/80))` links
+# already in the CHANGELOGs. It must stay last, after rule one has put the PR
+# number back.
+commit_preprocessors = [
+  { pattern = '" -m "BREAKI… \(#([0-9]+)\)\s*…NG CHANGE:', replace = " (#${1})\n\nBREAKING CHANGE:" },
+  { pattern = '" -m "', replace = "\n\n" },
+  { pattern = '\(#([0-9]+)\)', replace = "([#${1}](https://github.com/metzenseifner/sismatic/pull/${1}))" },
+]
