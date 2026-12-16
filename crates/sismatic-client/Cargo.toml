@@ -1,0 +1,32 @@
+[package]
+name = "sismatic-client"
+description = "Rust client for the sismatic-server HTTP API: TCP or Unix socket transport, typed errors, idempotent writes and the wait for their outcome."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# The wire contract, and the only workspace crate this one may name: kind
+# `client-library` may depend on `contract` alone, and the `unreachable` rule in
+# the root Cargo.toml keeps every path to the device side closed. Without the
+# `openapi` feature, so no utoipa reaches a client.
+sismatic-api-types = { workspace = true }
+# `json` for bodies. TLS stays off, as it is workspace-wide: the server speaks
+# plain HTTP, over TCP or a Unix socket. reqwest 0.12.28 dials a Unix socket
+# itself (`ClientBuilder::unix_socket`), so no second connector crate is needed.
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
+serde_json.workspace = true
+# The pause between two polls of a write, and between two tries of a request.
+tokio = { workspace = true, features = ["time", "sync"] }
+# Idempotency keys. A random key per logical call, reused by every retry of it.
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = [
+  "macros",
+  "rt",
+  "net",
+  "io-util",
+  "sync",
+] }

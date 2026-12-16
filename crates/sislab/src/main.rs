@@ -1,4 +1,9 @@
-//! Command-line front-end over [`sismatic_core`].
+//! `sislab`: the lab command line over [`sismatic_core`].
+//!
+//! It dials devices directly, so it bypasses sismatic-server, its store and the
+//! intent relay on purpose. That is what a lab bench wants and what a fleet must
+//! not do: production use goes through `sisctl`, which reaches devices only
+//! through the server's HTTP API.
 //!
 //! Loads a device pool from an `inventory.toml` and runs one instruction against a
 //! named device, printing the decoded value. This is a thin adapter: all the
@@ -22,9 +27,9 @@ use sismatic_core::protocol::instructions::register::Register;
 
 #[derive(Parser)]
 #[command(
-    name = "sismatic",
+    name = "sislab",
     version,
-    about = "Drive Extron SIS devices over SSH"
+    about = "Drive Extron SIS devices directly over SSH (lab use; sisctl goes through sismatic-server)"
 )]
 struct Cli {
     /// Path to the inventory.toml describing the device pool.

@@ -6,6 +6,13 @@ it handles the SIS machinery — connection pooling, the SSH handshake, byte-lev
 framing — behind the scenes so you address a pool of devices by id and send
 plain instructions.
 
+> **Running a fleet?** This package dials recorders itself, which suits a lab
+> bench. Where a [sismatic-server](https://github.com/metzenseifner/sismatic)
+> manages the recorders, use [`sismatic-sdk`](https://pypi.org/project/sismatic-sdk/)
+> instead: it talks to the server, so every call gets the server's guarantees
+> (one owner per device, group commands that start together, refusals while
+> recording).
+
 The package is a thin Python layer over a compiled Rust extension
 ([`sismatic-core`](https://github.com/metzenseifner/sismatic/tree/main/crates/sismatic-core)),
 shipped as an `abi3` wheel that covers CPython 3.9+ with a single build.

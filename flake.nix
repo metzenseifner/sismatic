@@ -213,13 +213,35 @@
             doCheck = false;
           };
 
-          # The CLI front-end binary (`sismatic`).
-          cli = craneLib.buildPackage (
+          # `sisctl`, the command line that talks to a running sismatic-server
+          # over HTTP (TCP or a Unix socket), and its `sisctl mcp` mode.
+          sisctl = craneLib.buildPackage (
             individualCrateArgs
             // {
-              pname = "sismatic-cli";
-              cargoExtraArgs = "-p sismatic-cli";
-              meta.mainProgram = "sismatic";
+              pname = "sisctl";
+              cargoExtraArgs = "-p sisctl";
+              meta.mainProgram = "sisctl";
+            }
+          );
+
+          # `sislab`, the lab command line that dials devices directly over SSH.
+          sislab = craneLib.buildPackage (
+            individualCrateArgs
+            // {
+              pname = "sislab";
+              cargoExtraArgs = "-p sislab";
+              meta.mainProgram = "sislab";
+            }
+          );
+
+          # `simulated-fleet`: one simulated SMP per device of an inventory, the
+          # fleet `clients-e2e` drives. Behind core's `simulator` feature.
+          simulator = craneLib.buildPackage (
+            individualCrateArgs
+            // {
+              pname = "sismatic-simulator";
+              cargoExtraArgs = "-p sismatic-core --features simulator --bin simulated-fleet";
+              meta.mainProgram = "simulated-fleet";
             }
           );
 
@@ -267,7 +289,9 @@
 
               muslArgs = commonArgs // {
                 pname = "sismatic-server-static";
-                cargoExtraArgs = "-p sismatic-server";
+                # The server and its command line, in one build: they ship in
+                # one tarball, and one dependency layer serves both.
+                cargoExtraArgs = "-p sismatic-server -p sisctl";
 
                 CARGO_BUILD_TARGET = releaseTarget;
                 CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static";
@@ -294,7 +318,8 @@
             );
 
           # macOS: repoint nixpkgs' libiconv to the system copy, then re-sign ad hoc
-          # (arm64 refuses to exec a modified, unsigned Mach-O).
+          # (arm64 refuses to exec a modified, unsigned Mach-O). Both binaries
+          # of the release, each the same way.
           serverPortableDarwin =
             pkgs.runCommand "sismatic-server-portable-${version}"
               {
@@ -306,26 +331,28 @@
               }
               ''
                 mkdir -p $out/bin
-                cp ${server}/bin/sismatic-server $out/bin/
-                chmod u+w $out/bin/sismatic-server
+                cp ${server}/bin/sismatic-server ${sisctl}/bin/sisctl $out/bin/
 
-                # `otool -L` line 1 is the binary's own path; skip it.
-                loadCommands() {
-                  otool -L $out/bin/sismatic-server | tail -n +2
-                }
+                for bin in $out/bin/sismatic-server $out/bin/sisctl; do
+                  chmod u+w "$bin"
 
-                for dep in $(loadCommands | awk '/\/nix\/store\// { print $1 }'); do
-                  install_name_tool -change "$dep" "/usr/lib/$(basename "$dep")" \
-                    $out/bin/sismatic-server
+                  # `otool -L` line 1 is the binary's own path; skip it.
+                  loadCommands() {
+                    otool -L "$bin" | tail -n +2
+                  }
+
+                  for dep in $(loadCommands | awk '/\/nix\/store\// { print $1 }'); do
+                    install_name_tool -change "$dep" "/usr/lib/$(basename "$dep")" "$bin"
+                  done
+                  codesign --force --sign - "$bin"
+
+                  # Fail rather than ship a store-dependent binary.
+                  if loadCommands | grep -q /nix/store/; then
+                    echo "error: $bin still links against /nix/store:" >&2
+                    loadCommands >&2
+                    exit 1
+                  fi
                 done
-                codesign --force --sign - $out/bin/sismatic-server
-
-                # Fail rather than ship a store-dependent binary.
-                if loadCommands | grep -q /nix/store/; then
-                  echo "error: binary still links against /nix/store:" >&2
-                  loadCommands >&2
-                  exit 1
-                fi
               '';
 
           serverPortable = if pkgs.stdenv.isDarwin then serverPortableDarwin else serverStatic;
@@ -334,7 +361,7 @@
           serverRelease = pkgs.runCommand "sismatic-server-release-${version}-${releaseTarget}" { } ''
             name="sismatic-server-${version}-${releaseTarget}"
             mkdir -p "$name" "$out"
-            cp ${serverPortable}/bin/sismatic-server "$name/"
+            cp ${serverPortable}/bin/sismatic-server ${serverPortable}/bin/sisctl "$name/"
             cp ${./LICENSE} "$name/LICENSE"
             cp ${./README.md} "$name/README.md"
             chmod -R u+w "$name"
@@ -1209,6 +1236,125 @@
           };
 
           # `nix run .#build-sdist` — the source distribution for the release.
+          #------------------------------------------------------------------#
+          #               sismatic-sdk, the Python HTTP client                #
+          #------------------------------------------------------------------#
+          # Pure Python: no cargo build is involved, and the only tie to the
+          # workspace is the server binary its two generated modules are made
+          # from, and the root Cargo.toml its version is read from.
+          pythonSdkSrc = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./Cargo.toml
+              ./clients/python-sdk/pyproject.toml
+              ./clients/python-sdk/README.md
+              ./clients/python-sdk/generate.py
+              ./clients/python-sdk/examples
+              ./clients/python-sdk/src
+              ./clients/python-sdk/tests
+            ];
+          };
+
+          # The SDK, installed, with its unit tests and `mypy --strict` as the
+          # build's own checks. `.dist` holds the universal wheel.
+          sismaticSdk = pkgs.python3Packages.buildPythonPackage {
+            pname = "sismatic-sdk";
+            inherit version;
+            pyproject = true;
+            src = pythonSdkSrc;
+            sourceRoot = "source/clients/python-sdk";
+            build-system = [ pkgs.python3Packages.hatchling ];
+            dependencies = [
+              pkgs.python3Packages.httpx
+              pkgs.python3Packages.pydantic
+            ];
+            nativeCheckInputs = [
+              pkgs.python3Packages.pytestCheckHook
+              pkgs.python3Packages.mypy
+            ];
+            pythonImportsCheck = [ "sismatic_sdk" ];
+            # Strict typing is part of what the package promises (it ships
+            # `py.typed`), so a type error fails the build like a test does.
+            postCheck = ''
+              mypy
+            '';
+          };
+
+          # Fails when `_models.py` or `_fields.py` no longer match what this
+          # server would generate. Both are committed, so a reader of the SDK
+          # sees the types; this keeps them honest.
+          pythonSdkGenerated =
+            pkgs.runCommand "sismatic-python-sdk-generated"
+              {
+                nativeBuildInputs = [
+                  pkgs.python3
+                  pkgs.python3Packages.datamodel-code-generator
+                ];
+              }
+              ''
+                cp -r ${pythonSdkSrc}/clients/python-sdk sdk
+                chmod -R u+w sdk
+                python3 sdk/generate.py --server ${lib.getExe server} \
+                  --package sdk/src/sismatic_sdk --check
+                touch $out
+              '';
+
+          # The end-to-end script and its fixtures, and nothing else, so an
+          # edit elsewhere does not re-run it.
+          clientsE2eSrc = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./crates/sisctl/tests/e2e.sh
+              ./crates/sisctl/tests/fixtures/e2e
+            ];
+          };
+
+          # sisctl, `sisctl mcp` and the Python SDK against the real server and a
+          # simulated fleet, over TCP and a Unix socket. See the script.
+          clientsE2e =
+            pkgs.runCommand "sismatic-clients-e2e"
+              {
+                nativeBuildInputs = [
+                  pkgs.bash
+                  (pkgs.python3.withPackages (ps: [
+                    sismaticSdk
+                    ps.pytest
+                  ]))
+                ];
+                # The processes talk over loopback; the macOS sandbox denies it
+                # unless asked.
+                __darwinAllowLocalNetworking = true;
+              }
+              ''
+                export HOME=$TMPDIR
+                cp -r ${pythonSdkSrc}/clients/python-sdk $TMPDIR/sdk
+                chmod -R u+w $TMPDIR/sdk
+                SISCTL=${lib.getExe sisctl} \
+                SERVER=${lib.getExe server} \
+                FLEET=${lib.getExe simulator} \
+                PYTHON=python3 \
+                SDK_TESTS=$TMPDIR/sdk/tests \
+                  bash ${clientsE2eSrc}/crates/sisctl/tests/e2e.sh
+                touch $out
+              '';
+
+          # `nix run .#update-python-sdk`: regenerate the SDK's two generated
+          # modules from this flake's server, in the working tree.
+          update-python-sdk = pkgs.writeShellApplication {
+            name = "sismatic-update-python-sdk";
+            runtimeInputs = [
+              pkgs.python3
+              pkgs.python3Packages.datamodel-code-generator
+              pkgs.git
+            ];
+            text = ''
+              root=$(git rev-parse --show-toplevel)
+              python3 "$root/clients/python-sdk/generate.py" \
+                --server ${lib.getExe server} \
+                --package "$root/clients/python-sdk/src/sismatic_sdk"
+            '';
+          };
+
           build-sdist = pkgs.writeShellApplication {
             name = "sismatic-build-sdist";
             runtimeInputs = [ pkgs.maturin ];
@@ -1241,10 +1387,12 @@
                     ./docs/index.md
                     ./docs/deployment.md
                     ./docs/reference.md
+                    ./docs/clients.md
                     ./docs/container-docs.md
                     ./docs/fleet_overview.png
                     ./docs/kit/site
-                    ./crates/sismatic-python-sdk/python
+                    ./crates/sismatic-python-facade/python
+                    ./clients/python-sdk/src
                   ];
                 };
               }
@@ -1389,7 +1537,13 @@
             docs-site = docsSiteCheck;
             # Building is the check. Not `serverRelease`: it needs the musl
             # toolchain, and CI's release matrix builds it.
-            inherit cli server;
+            inherit sisctl sislab server simulator;
+
+            # The Python SDK: unit tests and mypy (the build), generated modules
+            # current, and every client against a live server and simulated fleet.
+            python-sdk = sismaticSdk;
+            python-sdk-generated = pythonSdkGenerated;
+            clients-e2e = clientsE2e;
 
             # Fails on frontend type errors.
             http-ui = httpUi;
@@ -1506,11 +1660,9 @@
                 expectedReleased = [
                   "sismatic-api-types"
                   "sismatic-catalog-macros"
-                  "sismatic-cli"
                   "sismatic-core"
                   "sismatic-http-api"
                   "sismatic-intent-relay"
-                  "sismatic-python-sdk"
                   "sismatic-server"
                   "sismatic-store"
                   "sismatic-store-memory"
@@ -1773,8 +1925,8 @@
                       ${./crates/sismatic-server/inventory.yaml} \
                       ${./crates/sismatic-server/container_inventory.yaml} \
                       ${./crates/sismatic-server/tests/fixtures/inventory.toml} \
-                      ${./crates/sismatic-python-sdk/docs/examples/inventory.yaml} \
-                      ${./crates/sismatic-python-sdk/docs/examples/inventory.toml}
+                      ${./crates/sismatic-python-facade/docs/examples/inventory.yaml} \
+                      ${./crates/sismatic-python-facade/docs/examples/inventory.toml}
                   done
 
                   # And each refuses what the loader refuses.
@@ -1901,9 +2053,12 @@
           inherit checks legacyPackages;
 
           packages = {
-            default = cli;
-            # `nix build .#cli` / `.#server` -> the binaries.
-            inherit cli server;
+            default = sisctl;
+            # `nix build .#sisctl` / `.#sislab` / `.#server` -> the binaries.
+            inherit sisctl sislab server simulator;
+            # `nix build .#python-sdk-wheel` -> result-dist/sismatic_sdk-*-py3-none-any.whl
+            # (a non-`out` output: nix suffixes the out-link with `-dist`)
+            python-sdk-wheel = sismaticSdk.dist;
             # `nix build .#wheel` -> result/sismatic-*.whl
             inherit wheel;
 
@@ -1948,12 +2103,26 @@
           apps = {
             default = {
               type = "app";
-              program = pkgs.lib.getExe cli;
+              program = pkgs.lib.getExe sisctl;
+            };
+            sisctl = {
+              type = "app";
+              program = pkgs.lib.getExe sisctl;
+            };
+            sislab = {
+              type = "app";
+              program = pkgs.lib.getExe sislab;
             };
             # `nix run .#server` starts the composition root.
             server = {
               type = "app";
               program = pkgs.lib.getExe server;
+            };
+            # Writes into the working tree: regenerate the Python SDK's models and
+            # field names after an API change, then commit them.
+            update-python-sdk = {
+              type = "app";
+              program = pkgs.lib.getExe update-python-sdk;
             };
             # Pipeline steps, identical locally and in CI.
             build-wheel = {

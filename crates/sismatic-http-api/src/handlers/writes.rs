@@ -98,18 +98,22 @@
 //! # `{field}` is a parameter, as on the read side
 //!
 //! A field added to core's `Register` or `Setting` catalog is writable here
-//! with no code change in this crate, for the same reason and with the same
-//! consequence as on the read routes — see [`crate::handlers::reads`] for the
-//! full argument. The cost is the same too: this crate cannot tell a misspelled
-//! field from a real one, so an unknown name is refused by
-//! `sismatic-intent-relay` at dispatch and surfaces as a `failed` write
-//! rather than as a `400`.
+//! with no code change in this crate, for the same reason as on the read
+//! routes — see [`crate::handlers::reads`] for the full argument.
 //!
-//! And it is paid off the same way: `GET /v1/writes` publishes both catalogs,
-//! in two lists, so a caller can tell not only whether a name exists but which
-//! of the two routes writes it — see [`crate::handlers::instructions`]. That
-//! second question has no other answer here, because the split between them is
-//! `sismatic-core`'s and the refusal it produces arrives asynchronously.
+//! Unlike the read routes, a write is admitted only for a name the catalog
+//! lists. The composition root hands this crate the [`WritesCatalog`] it
+//! serves at `GET /v1/writes`, and [`admit_field`] checks each metadata and
+//! setting name against it before anything is recorded. Without that check a
+//! misspelled name was accepted with a `202` and failed minutes later, when
+//! `sismatic-intent-relay` dispatched it — a promise the outbox could never
+//! keep, found only by polling. The check also refuses a name sent through the
+//! wrong one of the two routes, because the split between them is
+//! `sismatic-core`'s and the metadata route carries the recording freeze.
+//!
+//! The relay still refuses an unknown name at dispatch. That is now a second
+//! line, reached only if the catalog this crate was given and the one the relay
+//! translates with ever disagree.
 
 use std::time::Duration;
 
@@ -119,8 +123,8 @@ use serde::Deserialize;
 // handlers return `ApiFailure` and let it render.
 use sismatic_api_types::{
     Acceptance, ApiError, DeviceDesiredRecordingState, DeviceId, GroupDesiredRecordingState,
-    GroupSummary, GroupWriteList, Intent, MemberDesiredRecordingState, MemberWrites, Rejection,
-    WriteList, WriteRecord,
+    GroupSummary, GroupWriteList, InstructionSummary, Intent, MemberDesiredRecordingState,
+    MemberWrites, Rejection, WriteList, WriteRecord, WritesCatalog,
 };
 use sismatic_store::catalog::DeviceCatalog;
 use sismatic_store::outbox::{BarrierPolicy, Submission, WriteLog, WriteSubmit};
@@ -289,6 +293,64 @@ const fn field_of(intent: &Intent) -> Option<&String> {
         | Intent::Reboot => None,
         Intent::SetMetadata { field, .. } | Intent::SetSetting { field, .. } => Some(field),
     }
+}
+
+/// Refuse a metadata or setting name that the [`WritesCatalog`] does not list
+/// on this route, with a `400` and nothing recorded.
+///
+/// A name matches its catalog entry by canonical spelling or by alias, both
+/// folded the way `normalize_field` folds the path, so every spelling the relay
+/// would accept is admitted here too. A name the *other* list holds gets its own
+/// message naming the route that writes it: a metadata register sent to the
+/// settings route would otherwise be a way around the recording freeze, and a
+/// setting sent to the metadata route is a caller who picked the wrong URL.
+///
+/// Commands carry no name, so they pass.
+fn admit_field(writes: &WritesCatalog, intent: &Intent) -> Result<(), ApiFailure> {
+    let lists = |list: &[InstructionSummary], field: &str| {
+        list.iter().any(|entry| {
+            entry.name == field
+                || entry
+                    .aliases
+                    .iter()
+                    .any(|alias| normalize_field(alias) == field)
+        })
+    };
+    let (field, own, other, kind, other_route) = match intent {
+        Intent::SetMetadata { field, .. } => (
+            field,
+            &writes.metadata,
+            &writes.settings,
+            "metadata register",
+            "settings",
+        ),
+        Intent::SetSetting { field, .. } => (
+            field,
+            &writes.settings,
+            &writes.metadata,
+            "device setting",
+            "metadata",
+        ),
+        Intent::StartRecording
+        | Intent::StopRecording
+        | Intent::PauseRecording
+        | Intent::Reboot => return Ok(()),
+    };
+    if lists(own, field) {
+        return Ok(());
+    }
+    let message = if lists(other, field) {
+        format!(
+            "'{field}' is not a {kind}; write it through the {other_route} route \
+             (`{other_route}/{field}`). Nothing was recorded."
+        )
+    } else {
+        format!(
+            "no {kind} named '{field}'; `GET /v1/writes` lists the names this route \
+             accepts. Nothing was recorded."
+        )
+    };
+    Err(ApiFailure::BadRequest(message))
 }
 
 /// Refuse the whole submission if any target declares this field switched off.
@@ -622,6 +684,10 @@ pub async fn reboot(
     request_body = ValueWrite,
     responses(
         (status = 202, body = Acceptance),
+        (status = 400, description = "The catalog at `GET /v1/writes` does not list \
+             this name on this route — misspelled, or a name the other of the \
+             `metadata` and `settings` routes writes. Nothing is recorded.",
+         body = ApiError),
         (status = 409, description = "A recording is in progress, so this device's \
              metadata is sealed for the current epoch. Stop the recording, or write \
              the field before the next one starts.", body = ApiError),
@@ -635,6 +701,7 @@ pub async fn reboot(
 )]
 pub async fn set_metadata(
     catalog: web::Data<dyn DeviceCatalog>,
+    writes: web::Data<WritesCatalog>,
     port: web::Data<dyn WriteSubmit>,
     stamp: web::Data<Stamp>,
     path: web::Path<(String, String)>,
@@ -649,6 +716,7 @@ pub async fn set_metadata(
         field: normalize_field(&field),
         value: body.into_inner().value,
     };
+    admit_field(&writes, &intent)?;
     let group_route = format!("metadata/{field}");
     submit_device(
         &**catalog,
@@ -679,6 +747,10 @@ pub async fn set_metadata(
     responses(
         (status = 202, description = "Recorded. Settings carry no recording freeze, so \
              this is accepted in every desired_recording_state.", body = Acceptance),
+        (status = 400, description = "The catalog at `GET /v1/writes` does not list \
+             this name on this route — misspelled, or a name the other of the \
+             `metadata` and `settings` routes writes. Nothing is recorded.",
+         body = ApiError),
         (status = 404, description = "No device has this id, or the id names a \
              device group — which is refused here and carries the `/v1/writes/groups` URL \
              that does the same thing. The catalog is the configured set, so both \
@@ -689,6 +761,7 @@ pub async fn set_metadata(
 )]
 pub async fn set_setting(
     catalog: web::Data<dyn DeviceCatalog>,
+    writes: web::Data<WritesCatalog>,
     port: web::Data<dyn WriteSubmit>,
     stamp: web::Data<Stamp>,
     path: web::Path<(String, String)>,
@@ -700,6 +773,7 @@ pub async fn set_setting(
         field: normalize_field(&field),
         value: body.into_inner().value,
     };
+    admit_field(&writes, &intent)?;
     let group_route = format!("settings/{field}");
     submit_device(
         &**catalog,
@@ -996,6 +1070,10 @@ pub async fn reboot_group(
              *without* a rendezvous: writing the same title to two recorders is the \
              same result whenever each one happens, so `batch` is null and no member \
              waits on a barrier it has no use for.", body = Acceptance),
+        (status = 400, description = "The catalog at `GET /v1/writes` does not list \
+             this name on this route — misspelled, or a name the other of the \
+             `metadata` and `settings` routes writes. Nothing is recorded.",
+         body = ApiError),
         (status = 409, description = "A member has a recording in progress, so its \
              metadata is sealed — and the whole submission is refused rather than \
              leaving the group half-written.", body = ApiError),
@@ -1005,6 +1083,7 @@ pub async fn reboot_group(
 )]
 pub async fn set_group_metadata(
     catalog: web::Data<dyn DeviceCatalog>,
+    writes: web::Data<WritesCatalog>,
     port: web::Data<dyn WriteSubmit>,
     stamp: web::Data<Stamp>,
     path: web::Path<(String, String)>,
@@ -1016,6 +1095,7 @@ pub async fn set_group_metadata(
         field: normalize_field(&field),
         value: body.into_inner().value,
     };
+    admit_field(&writes, &intent)?;
     let device_route = format!("metadata/{field}");
     submit_group(
         &**catalog,
@@ -1047,12 +1127,17 @@ pub async fn set_group_metadata(
         (status = 202, description = "Recorded, one write per member. Settings carry \
              no recording freeze and no rendezvous, so this is accepted in every \
              desired_recording_state.", body = Acceptance),
+        (status = 400, description = "The catalog at `GET /v1/writes` does not list \
+             this name on this route — misspelled, or a name the other of the \
+             `metadata` and `settings` routes writes. Nothing is recorded.",
+         body = ApiError),
         (status = 404, description = "No device group has this id.", body = ApiError),
         (status = 500, description = "The storage backend failed.", body = ApiError),
     ),
 )]
 pub async fn set_group_setting(
     catalog: web::Data<dyn DeviceCatalog>,
+    writes: web::Data<WritesCatalog>,
     port: web::Data<dyn WriteSubmit>,
     stamp: web::Data<Stamp>,
     path: web::Path<(String, String)>,
@@ -1064,6 +1149,7 @@ pub async fn set_group_setting(
         field: normalize_field(&field),
         value: body.into_inner().value,
     };
+    admit_field(&writes, &intent)?;
     let device_route = format!("settings/{field}");
     submit_group(
         &**catalog,

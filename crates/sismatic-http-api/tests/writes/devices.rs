@@ -270,6 +270,53 @@ async fn every_write_route_refuses_an_unconfigured_target() {
     }
 }
 
+// ---- names the catalog does not list ---------------------------------------
+
+/// A misspelled name is a `400` with nothing recorded, rather than a `202` for
+/// a write the relay could only fail at dispatch.
+#[tokio::test]
+async fn a_name_the_catalog_does_not_list_is_refused_before_anything_is_recorded() {
+    let (address, outbox) = spawn_app();
+
+    for path in ["/metadata/titel", "/settings/timezon"] {
+        let (status, location, body) = put(&address, &url(path), "x").await;
+        assert_eq!(status, 400, "PUT {path} was admitted: {body}");
+        assert_eq!(body["code"], "bad_instruction");
+        assert_eq!(location, None);
+    }
+    assert!(recorded_intents(&outbox, DEVICE).await.is_empty());
+}
+
+/// A name the *other* route writes is refused too, and the refusal names that
+/// route. Through the settings route a register would skip the recording
+/// freeze.
+#[tokio::test]
+async fn a_name_sent_to_the_other_route_is_refused_and_pointed_at_it() {
+    let (address, outbox) = spawn_app();
+
+    let (status, _, body) = put(&address, &url("/settings/title"), "x").await;
+    assert_eq!(status, 400, "got {body}");
+    let message = body["error"].as_str().expect("error");
+    assert!(message.contains("metadata/TITLE"), "got {message}");
+
+    let (status, _, body) = put(&address, &url("/metadata/timezone"), "x").await;
+    assert_eq!(status, 400, "got {body}");
+    let message = body["error"].as_str().expect("error");
+    assert!(message.contains("settings/TIMEZONE"), "got {message}");
+
+    assert!(recorded_intents(&outbox, DEVICE).await.is_empty());
+}
+
+/// An alias is admitted in any case, because the relay accepts it.
+#[tokio::test]
+async fn an_alias_is_admitted() {
+    let (address, _outbox) = spawn_app();
+
+    let (status, _, body) = put(&address, &url("/metadata/speaker"), "Ada").await;
+
+    assert_eq!(status, 202, "got {body}");
+}
+
 /// The mirror of `groups::a_device_id_on_a_group_write_route_is_refused`, stated
 /// once over the whole `/devices` half of this scope: a device group id is
 /// refused everywhere in it, and every refusal names the `/groups` URL that

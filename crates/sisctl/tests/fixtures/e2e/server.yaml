@@ -1,0 +1,16 @@
+# Server settings for the end-to-end check: fast polling and a fast relay, so a
+# write settles in well under a second.
+schema_version: 2
+inventory:
+  config_path: inventory.yaml
+intent_relay:
+  poll_ms: 50
+  max_attempts: 2
+sync:
+  interval_secs: 1
+  fields:
+    - RUNNING_STATE
+    - FIRMWARE
+    - TITLE
+store:
+  retain: 1h

@@ -114,7 +114,7 @@ The inbound kind in `Cargo.toml`.
 - **Tints.** `.roles` tints every role word. `tint-<role>="…"` tints one more
   token: the text must occur once in its block, and `«…»` inside it marks
   the tinted part when the token needs context to be unique, as in
-  `tint-crate='«from» = "sismatic-cli"'` (guillemets, because brackets and
+  `tint-crate='«crates» = ["sismatic-client"]'` (guillemets, because brackets and
   braces occur in TOML, Nix and Rust). Several tokens for one role are
   separated by `|`.
 - **Evidence.** `` ```{.out evidence="M1"}`` is filled with what a tool

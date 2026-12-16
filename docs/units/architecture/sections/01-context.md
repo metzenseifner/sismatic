@@ -11,7 +11,7 @@ each sits next to `flake.nix` and what reads it.
 | `nix/dependency-graph/default.nix` | the verdict and the passing table | `flake.nix`, line []{.src-line file="flake.nix" start="dependency-graph = import ./nix/dependency-graph"} |
 | `nix/dependency-graph/lib.nix` | the graph, the rules and their messages | `default.nix`; the docs build |
 | `Cargo.toml`, lines []{.src-line file="Cargo.toml" start="The workspace's architecture" end="sismatic_http_api::config::LiveConfig"} | `kinds`{.role-kind}, `may-depend-on`{.role-allowed}, `port-users`{.role-port}, `exceptions`{.role-opt} | `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="rootManifest = builtins.fromTOML"} |
-| `crates/*/Cargo.toml` ([12]{.value of="crates"}) | edges [from]{.role-crate} → [to]{.role-target} | `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="manifest = builtins.fromTOML"} |
+| `crates/*/Cargo.toml` ([14]{.value of="crates"}) | edges [from]{.role-crate} → [to]{.role-target} | `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="manifest = builtins.fromTOML"} |
 | `crates/*/clippy.toml` ([3]{.value of="clippy-files"}) | denied paths per crate: []{.value of="denied-counts"} | clippy; `lib.nix`, line []{.src-line file="nix/dependency-graph/lib.nix" start="clippyFile = c:"} |
 | `deny.toml`, lines []{.src-line file="deny.toml" start="Third-party confinement" end="the clock is read by the device side"} and []{.src-line file="deny.toml" start="# that table." end="exact = true"} | third-party bans | cargo-deny, `checks.<system>.deny` |
 

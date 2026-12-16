@@ -43,7 +43,7 @@ targets = [
 # be toggled off if true, if you want to conditionally enable `--all-features` it
 # is recommended to pass `--all-features` on the cmd line instead
 # True so the bans below also see what an optional feature pulls in: pyo3
-# arrives only under sismatic-python-sdk's `python` feature, which builds the
+# arrives only under sismatic-python-facade's `python` feature, which builds the
 # wheel, and a graph without it would let a ban on pyo3 pass vacuously.
 all-features = true
 # If true, metadata will be collected with `--no-default-features`. The same
@@ -201,10 +201,10 @@ deny = [
   # crate allowed to depend on the banned one directly; adding a direct
   # dependent means adding it here, deliberately.
   { crate = "pyo3", wrappers = [
-    "sismatic-python-sdk",
+    "sismatic-python-facade",
     "pyo3-log",
     "pythonize",
-  ], reason = "the Python binding is sismatic-python-sdk's alone; no other crate links CPython" },
+  ], reason = "the Python binding is sismatic-python-facade's alone; no other crate links CPython" },
   { crate = "russh", wrappers = [
     "sismatic-core",
   ], reason = "the SSH transport lives in sismatic-core behind its `ssh` feature; everything else dials through a Device" },
@@ -217,7 +217,9 @@ deny = [
   { crate = "uuid", wrappers = [
     "sismatic-core",
     "sismatic-server",
-  ], reason = "ids are minted by the composition root and derived by core; sismatic-http-api handlers receive them and mint none" },
+    "sismatic-client",
+    "rmcp",
+  ], reason = "ids are minted by the composition root and derived by core; sismatic-http-api handlers receive them and mint none. sismatic-client mints idempotency keys, and rmcp its MCP session ids" },
   { crate = "chrono", wrappers = [
     "sismatic-sync",
     "sismatic-intent-relay",

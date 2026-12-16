@@ -36,7 +36,7 @@ roles:
   - key: opt
     tint: tOpt
     token: exceptions
-    meaning: "gray: dev-only edges and the transitional exception"
+    meaning: "gray: dev-only edges and exceptions"
     words: [exceptions, isException, dev-dependencies]
 raw-latex: []
 ---
@@ -48,7 +48,7 @@ English *dependen* and Old French *dependre* from Latin *dēpendeō*, *dē-* plu
 *pendeō*, "to hang down from" (Wiktionary, entries *dependency*, *depend*,
 *dependeo*, retrieved 2026-12-03). *Graph* is a clipping of *graphic formula*,
 attested from 1878 (Wiktionary, entry *graph*). In this unit a dependency graph
-is a directed graph whose vertices are the [12]{.value of="crates"} workspace
+is a directed graph whose vertices are the [14]{.value of="crates"} workspace
 crates and whose arcs are the entries of their `[dependencies]`,
 `[dev-dependencies]`{.role-opt} and `[build-dependencies]` tables. *Cohesion*
 came through French *cohésion* from Latin *cohaesiō*, "a sticking together"

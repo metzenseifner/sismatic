@@ -132,6 +132,12 @@ struct Args {
     #[arg(short, long)]
     port: Option<u16>,
 
+    /// Also serve on this Unix socket, e.g. /run/sismatic/sismatic.sock. The
+    /// TCP host:port stays bound, for clients on other machines
+    /// [env: SISMATIC_SERVER__HTTP__SOCKET] [default: from config, else none]
+    #[arg(long, value_name = "PATH")]
+    socket: Option<PathBuf>,
+
     /// Dial every device on this address instead of the one the devices file
     /// gives it, e.g. 127.0.0.1. The device-side twin of `simulated-fleet
     /// --host`; the API and any persisted state keep the file's address
@@ -162,6 +168,14 @@ struct Args {
     // committed `schema.d.ts` against.
     #[arg(long, exclusive = true)]
     openapi: bool,
+
+    /// Print the fields this server reads and the names it writes, as served at
+    /// /v1/reads and /v1/writes, as JSON, and exit
+    // Same reasoning again. It is how the Python SDK's `Literal` field names are
+    // generated from the binary they will talk to, rather than from the device
+    // crate, which no client may depend on.
+    #[arg(long, exclusive = true)]
+    catalogs: bool,
 }
 
 /// Which server config file to read. Pure and total: the environment is read by
@@ -230,6 +244,10 @@ async fn main() -> Result<(), std::io::Error> {
         print_openapi();
         return Ok(());
     }
+    if args.catalogs {
+        print_catalogs();
+        return Ok(());
+    }
 
     let subscriber = get_subscriber("sismatic-server".into(), "info".into());
     init_subscriber(subscriber);
@@ -280,6 +298,7 @@ async fn main() -> Result<(), std::io::Error> {
             inventory_config_path: args.inventory_config_path,
             host: args.host,
             port: args.port,
+            socket: args.socket,
         },
     };
 
@@ -339,6 +358,16 @@ fn print_openapi() {
     match ApiDoc::document().to_pretty_json() {
         Ok(json) => println!("{json}"),
         Err(e) => exit_with_help(format_args!("rendering the OpenAPI document: {e}")),
+    }
+}
+
+/// Write the two instruction catalogs to stdout as one JSON object,
+/// `{"reads": <GET /v1/reads>, "writes": <GET /v1/writes>}`.
+fn print_catalogs() {
+    let (reads, writes) = sismatic_server::instruction_catalogs();
+    match serde_json::to_string_pretty(&serde_json::json!({ "reads": reads, "writes": writes })) {
+        Ok(json) => println!("{json}"),
+        Err(e) => exit_with_help(format_args!("rendering the catalogs: {e}")),
     }
 }
 

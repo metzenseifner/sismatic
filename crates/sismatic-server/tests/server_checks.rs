@@ -404,6 +404,7 @@ fn test_config(host: &str, port: u16) -> ServerConfig {
         http: sismatic_server::configuration::HttpConfig {
             host: host.to_owned(),
             port,
+            socket: None,
         },
     }
 }

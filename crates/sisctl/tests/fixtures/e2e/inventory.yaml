@@ -1,0 +1,23 @@
+# The fleet the end-to-end check runs: two simulated recorders in one room.
+# Ids with spaces on purpose, so every client proves it encodes a path segment.
+sismatic:
+  schema_version: 2
+  defaults:
+    username: admin
+    password: extron
+    eager: true
+    connect_secs: 5
+    exchange_secs: 5
+    # Short, so a device the server reaches a moment late is retried at once
+    # rather than after the 30s defaults.
+    cold_backoff_secs: 1
+    eager_retry_secs: 1
+  devices:
+    - id: Hall A
+      host: 10.0.150.1
+    - id: Hall B
+      host: 10.0.150.2
+  groups:
+    - id: Halls
+      devices: ["Hall A", "Hall B"]
+      barrier_timeout_secs: 10

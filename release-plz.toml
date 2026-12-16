@@ -66,7 +66,7 @@ git_release_enable = false
 # `sismatic-core-v0.2.17` tags — this is the pattern pipeline.yml matches.
 #
 # Carrying no `{{ package }}`, this template matches `v{current}` for *every*
-# member under git_only. That is exactly what gives all twelve a diff baseline, and
+# member under git_only. That is exactly what gives all ten a diff baseline, and
 # it is also the one footgun this file has already fired: a crate added *after*
 # the last tag matches it too, and release-plz goes looking for that crate in a
 # worktree checked out there. That is what wedged main when sismatic-intent-relay
@@ -144,14 +144,14 @@ This PR was generated with [release-plz](https://github.com/release-plz/release-
 # released member pays for its own `cargo package --workspace` run. It does not.
 # release-plz caches the reconstructed worktree *per release commit*
 # (`reconstructed_workspaces` in next_ver.rs), and the workspace-shaped template
-# means all twelve members resolve to the same `v{version}` tag — so the packaging
+# means all ten members resolve to the same `v{version}` tag — so the packaging
 # pass runs once no matter how many members are released. Measured on 0.3.165
 # over this workspace at v0.7.1: one `cargo package --allow-dirty --workspace
 # --no-verify` (11.5s) and nine cache hits, ~75ms each, 15s for the whole
 # `update`. Going from three released members to ten cost about half a second.
 #
 # The proposed version is also still one number, because `version_group` below
-# collapses all twelve votes into the highest one, and there is still exactly one
+# collapses all ten votes into the highest one, and there is still exactly one
 # tag, because `git_tag_enable` stays off everywhere but sismatic-core. What
 # does grow is the changelog surface: every member now carries a CHANGELOG.md,
 # and a member that saw no commits of its own gets a version bump with no
@@ -192,8 +192,8 @@ version_group = "sismatic"
 # cargo-semver-checks builds the baseline from the *packaged* crate release-plz
 # produces under `<worktree>/target/package/`. Packaging rewrites every internal
 # path dependency into a registry dependency — the "publishable dependency" rule
-# at the top of this file — so packaged sismatic-python-sdk asks crates.io for
-# `sismatic-core = "0"`, and packaged sismatic-http-api asks for
+# at the top of this file — so packaged sismatic-python-facade asks crates.io
+# for `sismatic-core = "0"`, and packaged sismatic-http-api asks for
 # `sismatic-api-types` and `sismatic-store`. No sismatic crate exists there, so
 # resolution dies:
 #
@@ -224,26 +224,6 @@ version_group = "sismatic"
 # markers in conventional commits. sismatic-core deliberately keeps the check,
 # and it genuinely works there: core has no internal dependencies, so its
 # packaged baseline resolves against crates.io-free input.
-#
-# `semver_check = false` on sismatic-cli is a no-op today and is set anyway: the
-# default is "on for a package containing a library" and the CLI is bin-only, so
-# the check never runs — but it depends on sismatic-core, so the day someone
-# gives it a `src/lib.rs` it would start failing for the structural reason
-# above, in the release PR rather than in the build.
-[[package]]
-name = "sismatic-python-sdk"
-semver_check = false
-version_group = "sismatic"
-
-# The remaining members. All released, all on the workspace-shaped template,
-# for the reasons at the top of this file. The only axis they differ on is
-# whether their packaged baseline can be resolved, i.e. whether they carry an
-# internal path dependency.
-[[package]]
-name = "sismatic-cli"
-semver_check = false
-version_group = "sismatic"
-
 [[package]]
 name = "sismatic-server"
 semver_check = false
@@ -284,7 +264,7 @@ version_group = "sismatic"
 
 # `semver_check = false`: the internal path deps sismatic-api-types and
 # sismatic-store make this member's packaged baseline unresolvable. Full
-# reasoning in the block above the sismatic-python-sdk entry.
+# reasoning in the block above the sismatic-server entry.
 #
 # This is also the member the frontend belongs to. `http-ui/` is a subdirectory
 # of it, so a commit touching nothing but `.tsx` or `.css` is a commit touching
@@ -307,7 +287,7 @@ version_group = "sismatic"
 #
 # `semver_check = false` on both. sismatic-translate depends on
 # sismatic-api-types and sismatic-core, so its packaged baseline cannot
-# resolve (the reasoning above the sismatic-python-sdk entry).
+# resolve (the reasoning above the sismatic-server entry).
 # sismatic-catalog-macros is a proc-macro crate: its public API is the code it
 # expands to, which cargo-semver-checks does not see, so a green check would
 # prove nothing.
@@ -320,6 +300,40 @@ version_group = "sismatic"
 name = "sismatic-translate"
 semver_check = false
 version_group = "sismatic"
+
+# Step one of the two-step procedure, for four members at once. Two are new:
+# sismatic-client and sisctl, the HTTP client library and the command line
+# built on it. Two are renames, and a rename is a new crate as far as
+# release-plz can tell: it looks a member up *by package name* in the worktree
+# it checks out at the last `v*` tag, and no tag yet contains `sislab` (was
+# sismatic-cli) or `sismatic-python-facade` (was sismatic-python-sdk). Released
+# under the new names, they would wedge the release PR exactly as
+# sismatic-intent-relay once did.
+#
+# Unreleased means a commit touching only one of these four does not vote on
+# the shared version until it is promoted. Every other member still does, so the
+# workspace keeps releasing. Promote all four, with `semver_check = false` (each
+# has an internal path dependency, see above), and add them to
+# `expectedReleased` in flake.nix once a `v*` tag containing them exists.
+[[package]]
+name = "sismatic-client"
+release = false
+git_tag_name = "{{ package }}-v{{ version }}"
+
+[[package]]
+name = "sisctl"
+release = false
+git_tag_name = "{{ package }}-v{{ version }}"
+
+[[package]]
+name = "sislab"
+release = false
+git_tag_name = "{{ package }}-v{{ version }}"
+
+[[package]]
+name = "sismatic-python-facade"
+release = false
+git_tag_name = "{{ package }}-v{{ version }}"
 
 [changelog]
 # Repairs commit messages typed as `git commit -m "subject" -m "body"` with

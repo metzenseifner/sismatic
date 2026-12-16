@@ -206,8 +206,31 @@ pub async fn run(
     // opened no SSH connection and started no poll loop, and has therefore
     // nothing to unwind.
     let listener = TcpListener::bind((cfg.http.host.as_str(), cfg.http.port))?;
-    let server = sismatic_http_api::run(
-        listener,
+    // The socket beside it, under the same rule: bound before anything starts.
+    // Held for the rest of this function so the file goes when the server does.
+    #[cfg(unix)]
+    let mut socket = cfg
+        .http
+        .socket
+        .as_deref()
+        .map(SocketFile::bind)
+        .transpose()?;
+    #[cfg(not(unix))]
+    if let Some(path) = &cfg.http.socket {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "http.socket ({}) needs a Unix socket, which this platform does not have",
+                path.display()
+            ),
+        ));
+    }
+    let server = sismatic_http_api::serve(
+        sismatic_http_api::Listeners {
+            tcp: listener,
+            #[cfg(unix)]
+            unix: socket.as_mut().map(SocketFile::take_listener).transpose()?,
+        },
         Ports {
             store: read,
             catalog: catalog_port,
@@ -321,7 +344,90 @@ pub async fn run(
     // Instrumented by the driver itself (`sync_shutdown`), which is where the
     // number of loops being drained is known.
     sync.shutdown().await;
+    #[cfg(unix)]
+    drop(socket);
     served
+}
+
+/// A Unix socket the server listens on, and the file that names it.
+///
+/// Dropping it removes the file, so a server that stops cleanly leaves no
+/// socket behind for the next start to wonder about. One that dies leaves it,
+/// which is why [`bind`](Self::bind) clears a stale one first.
+#[cfg(unix)]
+#[derive(Debug)]
+struct SocketFile {
+    path: std::path::PathBuf,
+    listener: Option<std::os::unix::net::UnixListener>,
+}
+
+#[cfg(unix)]
+impl SocketFile {
+    /// Bind `path`, after clearing a socket a dead process left there.
+    ///
+    /// What is cleared is narrow on purpose. A path that is not a socket is
+    /// refused rather than deleted, because a typo in `http.socket` must not
+    /// remove somebody's file. A socket that still accepts a connection is
+    /// refused too: another server is running on it, and taking its path would
+    /// strand its clients.
+    ///
+    /// The file is created with mode `0660`. Who may connect is then the
+    /// socket's owner and group, as for `docker.sock`.
+    fn bind(path: &std::path::Path) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind};
+        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if !meta.file_type().is_socket() => {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!(
+                        "http.socket {} exists and is not a socket; refusing to replace it",
+                        path.display()
+                    ),
+                ));
+            }
+            Ok(_) => {
+                if UnixStream::connect(path).is_ok() {
+                    return Err(Error::new(
+                        ErrorKind::AddrInUse,
+                        format!(
+                            "http.socket {} is in use by another running server",
+                            path.display()
+                        ),
+                    ));
+                }
+                std::fs::remove_file(path)?;
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
+        info!(socket = %path.display(), "serving on a unix socket");
+        Ok(Self {
+            path: path.to_path_buf(),
+            listener: Some(listener),
+        })
+    }
+
+    /// The listener, handed to the HTTP server, which owns it from then on.
+    /// The file stays this value's to remove.
+    fn take_listener(&mut self) -> std::io::Result<std::os::unix::net::UnixListener> {
+        self.listener.take().ok_or_else(|| {
+            std::io::Error::other("the unix socket listener was already handed over")
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SocketFile {
+    fn drop(&mut self) {
+        // Best effort: the process is on its way out, and a file left behind
+        // is cleared by the next start.
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// Project a device's config onto the secret-free summary the API serves.
@@ -479,6 +585,17 @@ fn writes_catalog() -> WritesCatalog {
     }
 }
 
+/// The two instruction catalogs, as `GET /v1/reads` and `GET /v1/writes`
+/// serve them.
+///
+/// Public for `sismatic-server --catalogs`, which prints them without starting
+/// anything, so a client generated from this binary (the Python SDK's field
+/// names) reads the names the server it ships with accepts.
+#[must_use]
+pub fn instruction_catalogs() -> (FieldCatalog, WritesCatalog) {
+    (field_catalog(), writes_catalog())
+}
+
 /// The real id-and-instant source the write handlers are given.
 ///
 /// The one place in the process that decides what a fresh write id looks
@@ -628,5 +745,65 @@ mod tests {
                 register.name,
             );
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod socket_file_tests {
+    use super::SocketFile;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+
+    // A fresh directory per test: socket paths have a short length limit, so
+    // these stay under the system temp dir rather than the target dir.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sis-sock-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir.join("s.sock")
+    }
+
+    #[test]
+    fn binds_with_group_access_and_removes_the_file_on_drop() {
+        let path = scratch("bind");
+        let socket = SocketFile::bind(&path).expect("bind");
+        let mode = std::fs::metadata(&path)
+            .expect("socket exists")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o660);
+        drop(socket);
+        assert!(!path.exists(), "the socket file outlived the server");
+    }
+
+    #[test]
+    fn a_stale_socket_is_replaced() {
+        let path = scratch("stale");
+        // A listener that is dropped without unlinking: what a crash leaves.
+        drop(UnixListener::bind(&path).expect("stale bind"));
+        assert!(path.exists());
+        SocketFile::bind(&path).expect("a socket nobody answers on is cleared");
+    }
+
+    #[test]
+    fn a_socket_in_use_is_refused() {
+        let path = scratch("live");
+        let _live = UnixListener::bind(&path).expect("live bind");
+        let err = SocketFile::bind(&path).expect_err("must not take a live socket");
+        assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
+        assert!(path.exists(), "the live socket must be left alone");
+    }
+
+    #[test]
+    fn a_regular_file_is_refused_not_deleted() {
+        let path = scratch("file");
+        std::fs::write(&path, "not a socket").expect("write");
+        let err = SocketFile::bind(&path).expect_err("must not replace a file");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("kept"),
+            "not a socket"
+        );
     }
 }

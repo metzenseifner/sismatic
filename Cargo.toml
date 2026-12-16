@@ -3,16 +3,18 @@ resolver = "2"
 members = [
   "crates/sismatic-api-types",
   "crates/sismatic-catalog-macros",
-  "crates/sismatic-cli",
+  "crates/sismatic-client",
   "crates/sismatic-core",
   "crates/sismatic-http-api",
-  "crates/sismatic-python-sdk",
+  "crates/sismatic-python-facade",
   "crates/sismatic-server",
   "crates/sismatic-store",
   "crates/sismatic-store-memory",
   "crates/sismatic-sync",
   "crates/sismatic-translate",
   "crates/sismatic-intent-relay",
+  "crates/sisctl",
+  "crates/sislab",
 ]
 
 # Shared across every member so a version/edition/license bump happens once.
@@ -42,7 +44,7 @@ license = "ECL-2.0"
 # so `1` rewrites to `1`, compares equal, and is left alone. Every minor and
 # patch bump therefore lands in exactly one place — `[workspace.package]
 # version` above — which the members inherit. A *major* bump is the exception:
-# it is made by hand, and these nine move with it in the same commit, or
+# it is made by hand, and these ten move with it in the same commit, or
 # `nix flake check` (internal-dep-versions) rejects the workspace version as
 # unsatisfied. That is how 0.x became 1.0.0.
 #
@@ -53,6 +55,7 @@ license = "ECL-2.0"
 # the `version` again — that is the failure above.
 sismatic-api-types = { path = "crates/sismatic-api-types", version = "1" }
 sismatic-catalog-macros = { path = "crates/sismatic-catalog-macros", version = "1" }
+sismatic-client = { path = "crates/sismatic-client", version = "1" }
 sismatic-core = { path = "crates/sismatic-core", version = "1" }
 sismatic-http-api = { path = "crates/sismatic-http-api", version = "1" }
 sismatic-intent-relay = { path = "crates/sismatic-intent-relay", version = "1" }
@@ -162,6 +165,20 @@ flate2 = { version = "1", default-features = false, features = [
   "rust_backend",
 ] }
 winnow = "1.0.3"
+# The official Rust SDK of the Model Context Protocol, for `sisctl mcp` and
+# nothing else (deny.toml confines it there). Only the server half and the
+# stdio transport: no HTTP transport, no auth, no macros — the tools are built
+# from `sismatic_client::ops::OPERATIONS` at runtime, not declared with
+# attributes.
+rmcp = { version = "3.12.0", default-features = false, features = [
+  "server",
+  "transport-io",
+] }
+# JSON Schemas of `sisctl`'s inputs, which are the MCP tools' input schemas.
+# The major rmcp builds on.
+schemars = "1.2"
+# Shell completion scripts for `sisctl completion`.
+clap_complete = "4.6"
 # The `#[catalog]` attribute macro (sismatic-catalog-macros) and nothing else.
 # Versions are the ones already in Cargo.lock; `full` is what lets syn parse a
 # whole `Item`, so the macro can name the item it was misplaced on.
@@ -259,16 +276,25 @@ crates = ["sismatic-sync", "sismatic-intent-relay"]
 may-depend-on = ["domain", "contract", "ports", "mapping"]
 dev-may-depend-on = ["store-adapter"]
 
-# A library facade over the device model for lab use, bypassing the store on
-# purpose.
+# Facades over the device model for lab use, bypassing the store on purpose:
+# the Python package and the `sislab` command line. Each dials devices itself,
+# so neither belongs anywhere a fleet is run; `sisctl` and `sismatic-sdk` are
+# the clients for that.
 [workspace.metadata.architecture.kinds.facade]
-crates = ["sismatic-python-sdk"]
+crates = ["sismatic-python-facade", "sislab"]
 may-depend-on = ["domain"]
+
+# The library a front-end builds on to talk to sismatic-server over HTTP:
+# transport, typed errors, idempotent writes and the wait for their outcome.
+# It knows the wire contract and nothing behind it.
+[workspace.metadata.architecture.kinds.client-library]
+crates = ["sismatic-client"]
+may-depend-on = ["contract"]
 
 # A front-end that goes through the HTTP API.
 [workspace.metadata.architecture.kinds.client]
-crates = ["sismatic-cli"]
-may-depend-on = ["contract"]
+crates = ["sisctl"]
+may-depend-on = ["contract", "client-library"]
 
 # The composition root: the one crate that knows which adapter backs which port.
 [workspace.metadata.architecture.kinds.root]
@@ -283,23 +309,42 @@ may-depend-on = [
   "worker",
 ]
 
-# Edges the kinds do not allow, each with its reason. An exception adds one
-# edge to what the kinds allow; it does not lift a reachability rule below. An
-# exception that no manifest uses any more fails the check, so none outlives
-# its edge.
-[[workspace.metadata.architecture.exceptions]]
-from = "sismatic-cli"
-to = "sismatic-core"
-kind = "normal"
-reason = "transitional: the CLI dials devices directly until a CLI that goes through sismatic-http-api replaces it"
+# Edges the kinds do not allow, each with its reason.
+# An entry is spelled
+#
+#   [[workspace.metadata.architecture.exceptions]]
+#   from = "<crate>"
+#   to = "<crate>"
+#   kind = "normal"
+#   reason = "<why>"
+#
+# An exception adds one edge to what the kinds allow; it does not lift a
+# reachability rule below. An exception that no manifest uses any more fails
+# the check, so none outlives its edge. There are none: the last one admitted
+# the old CLI's direct edge to sismatic-core, and went when that CLI became
+# `sislab`, a facade, beside `sisctl`, a client of the HTTP API. The key stays,
+# empty, so the schema keeps naming it and the next exception has a home.
+[workspace.metadata.architecture]
+exceptions = []
 
 # Kinds that must have no path, over normal and build dependencies, to the
 # kinds in `to`. Asserted on the transitive closure, so a path through any
 # intermediate crate fails as a direct edge would.
+#
+# The clients are in `from` beside the request side because they are its far
+# end: a client reaches the server over HTTP, and the server's request side
+# reaches a device only through the store. Neither may hold a path of its own.
 [[workspace.metadata.architecture.unreachable]]
-from = ["contract", "ports", "store-adapter", "inbound"]
+from = [
+  "contract",
+  "ports",
+  "store-adapter",
+  "inbound",
+  "client-library",
+  "client",
+]
 to = ["domain", "mapping", "worker"]
-reason = "the request side reaches a device only by appending an intent to the store"
+reason = "the request side reaches a device only by appending an intent to the store, and a client only through the request side"
 
 # The store's ports, each named by its trait and its `Arc<dyn _>` alias. A
 # crate listed in `port-users` may name only its own ports: the check derives

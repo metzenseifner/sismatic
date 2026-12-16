@@ -53,8 +53,8 @@ is listed too; the metadata therefore lists every alias next to its trait.
 
 ::: {.pitfall title="Pitfall: a ban that sees nothing"}
 `pyo3` is reachable only through the `python` feature of
-`sismatic-python-sdk`; with `all-features` unset, cargo-deny's graph holds no
-`pyo3`, and a change that gives `sismatic-cli` an optional `pyo3`
+`sismatic-python-facade`; with `all-features` unset, cargo-deny's graph holds no
+`pyo3`, and a change that gives `sislab` an optional `pyo3`
 [passes]{.value of="P4:verdict"} the ban (run P4); with
 `all-features = true`, as `deny.toml` sets it, the same change
 [fails]{.value of="P4b:verdict"} (run P4b).

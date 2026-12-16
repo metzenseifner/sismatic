@@ -7,7 +7,8 @@
   # TikZ coordinates of each kind's frame, x in units of 0.93 cm.
   positions = {
     root = "8,10.1";
-    client = "1.6,7";
+    client = "1.6,8.6";
+    client-library = "1.6,7";
     inbound = "1.6,4.6";
     store-adapter = "6.4,7";
     ports = "6.4,4.6";
@@ -30,7 +31,9 @@
   # TikZ paths for arrows that a straight line or a drop onto a bar would
   # draw through another frame, keyed "from->to".
   routes = {
-    "client->contract" = "(client.west) -- ++(-.35,0) |- ([yshift=2pt]contract.west)";
+    "client->contract" = "(client.west) -- ++(-.5,0) |- ([yshift=3pt]contract.west)";
+    "client-library->contract" =
+      "(client-library.west) -- ++(-.25,0) |- ([yshift=-1pt]contract.west)";
     "store-adapter->contract" =
       "([xshift=-14mm]store-adapter.south) -- ([xshift=-14mm]store-adapter.south |- contract.north)";
     "worker->contract" =
@@ -40,14 +43,11 @@
     "domain->domain" = "(domain.south east) arc[start angle=0,end angle=-270,radius=2.5mm]";
     "inbound->store-adapter" = "(inbound.north) -- (store-adapter.west)";
     "worker->store-adapter" = "(worker.west) -- (store-adapter.east)";
-    "client->domain" =
-      "(client.north east) -- ++(0,1.75) -| ([xshift=3mm]facade.north east) |- ([yshift=3mm]domain.east)";
   };
 
-  # Where the label of an exception arrow sits.
-  exceptionLabels = {
-    "client->domain" = "($(client.north east)+(6.3,1.75)$)";
-  };
+  # Where the label of an exception arrow sits, keyed "from->to". Empty while
+  # the workspace has no exceptions.
+  exceptionLabels = { };
 
   # Captions over the three columns of kinds.
   columns = [
@@ -64,5 +64,5 @@
       text = "device side";
     }
   ];
-  columnsY = "8.25";
+  columnsY = "11.1";
 }

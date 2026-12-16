@@ -133,15 +133,14 @@ let
     old = "[${table}]\n";
     new = "[${table}]\n${line}\n";
   };
+  # Fills the empty `exceptions` list of `Cargo.toml`; no run adds more than one.
   exception = from: to: run: {
     file = "Cargo.toml";
-    append = ''
-
-      [[workspace.metadata.architecture.exceptions]]
-      from = "${from}"
-      to = "${to}"
-      kind = "normal"
-      reason = "run ${run} of the architecture guide"
+    old = "exceptions = []\n";
+    new = ''
+      exceptions = [
+        { from = "${from}", to = "${to}", kind = "normal", reason = "run ${run} of the architecture guide" },
+      ]
     '';
   };
 
@@ -164,14 +163,8 @@ let
       edits = [ (dep "sismatic-intent-relay" "dependencies" "sismatic-sync = { workspace = true }") ];
     };
     M4 = {
-      change = "`sismatic-cli` drops `sismatic-core`; the exception stays";
-      edits = [
-        {
-          file = "crates/sismatic-cli/Cargo.toml";
-          old = ''sismatic-core = { workspace = true, features = ["ssh", "toml", "json", "yaml"] }'' + "\n";
-          new = "";
-        }
-      ];
+      change = "an exception `sislab` → `sismatic-store-memory` that no manifest uses";
+      edits = [ (exception "sislab" "sismatic-store-memory" "M4") ];
     };
     M5 = {
       change = "`sismatic-translate` removed from its kind";
@@ -491,12 +484,12 @@ let
           old = "all-features = true";
           new = "all-features = false";
         }
-        (dep "sismatic-cli" "dependencies" "pyo3 = { workspace = true, optional = true }")
+        (dep "sislab" "dependencies" "pyo3 = { workspace = true, optional = true }")
       ];
       command = denyBans;
     };
     P4b = {
-      edits = [ (dep "sismatic-cli" "dependencies" "pyo3 = { workspace = true, optional = true }") ];
+      edits = [ (dep "sislab" "dependencies" "pyo3 = { workspace = true, optional = true }") ];
       command = denyBans;
     };
   };
@@ -1007,7 +1000,7 @@ let
       // {
         fromtoml = ''
           ${builtins.toJSON arch.kinds.inbound}
-          ${builtins.toJSON (arch.exceptions or [ ])}'';
+          ${builtins.toJSON (arch.unreachable or [ ])}'';
         "W3:manifest-diff" = {
           diff = {
             old = original "Cargo.toml";

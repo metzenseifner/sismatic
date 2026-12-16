@@ -283,6 +283,13 @@ pub fn resolve_config(base: &Path, raw: RawServerConfig) -> ServerConfig {
 
     let host = http.host.unwrap_or_else(|| DEFAULT_HOST.to_owned());
     let port = http.port.unwrap_or(DEFAULT_PORT);
+    // An empty string reads as unset, as an empty host does: an env layer that
+    // exports `SISMATIC_SERVER__HTTP__SOCKET=` asks for no socket, not for a
+    // socket at the empty path.
+    let socket = http
+        .socket
+        .filter(|path| !path.trim().is_empty())
+        .map(|path| base.join(path));
 
     ServerConfig {
         inventory,
@@ -311,7 +318,7 @@ pub fn resolve_config(base: &Path, raw: RawServerConfig) -> ServerConfig {
             ),
             cleanup_on_remove: store.cleanup_on_remove.unwrap_or(false),
         },
-        http: HttpConfig { host, port },
+        http: HttpConfig { host, port, socket },
     }
 }
 
@@ -864,6 +871,17 @@ pub struct RawHttp {
     /// The port to bind. `8080` by default.
     #[schema(maximum = 65535)]
     pub port: Option<u16>,
+    /// A Unix socket to serve the API on as well, e.g.
+    /// `/run/sismatic/sismatic.sock`. Unset by default.
+    ///
+    /// It adds a listener rather than replacing one: `host` and `port` are
+    /// still bound, so a client on another machine reaches the server over TCP
+    /// while one on this machine can use the socket. The file is created with
+    /// mode `0660`, so access is granted by the socket's group, the way
+    /// `docker.sock` grants it. A stale socket left by a process that died is
+    /// removed at startup; a path that is not a socket, or one a running server
+    /// still answers on, is refused.
+    pub socket: Option<String>,
 }
 
 /// One entry of `sync.fields` as written. The two spellings — a bare name, and
@@ -1006,6 +1024,8 @@ pub struct Overrides {
     pub inventory_config_path: Option<PathBuf>,
     pub host: Option<String>,
     pub port: Option<u16>,
+    /// `--socket`. Relative to the working directory, like every flag path.
+    pub socket: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -1048,6 +1068,7 @@ impl ServerConfig {
             http: HttpConfig {
                 host: overrides.host.unwrap_or(self.http.host),
                 port: overrides.port.unwrap_or(self.http.port),
+                socket: overrides.socket.or(self.http.socket),
             },
         }
     }
@@ -1109,6 +1130,8 @@ pub struct StoreConfig {
 pub struct HttpConfig {
     pub host: String,
     pub port: u16,
+    /// The Unix socket to serve on beside `host:port`, if any.
+    pub socket: Option<PathBuf>,
 }
 
 // ---- the live surface ----------------------------------------------------
@@ -1353,6 +1376,11 @@ pub fn document(cfg: &ServerConfig) -> ConfigDocument {
         http: HttpSettings {
             host: cfg.http.host.clone(),
             port: cfg.http.port,
+            socket: cfg
+                .http
+                .socket
+                .as_ref()
+                .map(|path| path.display().to_string()),
         },
         inventory: sismatic_api_types::InventorySettings {
             config_path: cfg.inventory.config_path.display().to_string(),
@@ -1416,6 +1444,23 @@ pub fn patched(current: &ServerConfig, patch: &ConfigPatch) -> Result<ServerConf
              drop every connection in flight",
             current.http.host, current.http.port, http.host, http.port
         )));
+    }
+    // The socket for the same reason as the address, compared as the document
+    // spells it so a `GET /v1/config` sent back unaltered is no change.
+    if let Some(http) = &patch.http {
+        let bound = current
+            .http
+            .socket
+            .as_ref()
+            .map(|path| path.display().to_string());
+        if http.socket != bound {
+            return Err(PatchError::Fixed(format!(
+                "http.socket is fixed until this process restarts: it is {} and \
+                 cannot become {} without rebinding the listener",
+                bound.as_deref().unwrap_or("unset"),
+                http.socket.as_deref().unwrap_or("unset"),
+            )));
+        }
     }
 
     // Both inventory paths, refused by name. They are fixed for related but
@@ -2104,6 +2149,7 @@ mod tests {
                 http: HttpConfig {
                     host: DEFAULT_HOST.to_owned(),
                     port: DEFAULT_PORT,
+                    socket: None,
                 },
             }
         );
@@ -2419,6 +2465,7 @@ mod tests {
             inventory_config_path: Some(PathBuf::from(inventory_config_path)),
             host: Some(host.to_owned()),
             port: Some(port),
+            socket: None,
         }
     }
 
@@ -2514,6 +2561,7 @@ mod tests {
             inventory_config_path: outer.inventory_config_path.or(inner.inventory_config_path),
             host: outer.host.or(inner.host),
             port: outer.port.or(inner.port),
+            socket: outer.socket.or(inner.socket),
         });
         assert_eq!(sequential, merged);
     }
@@ -3145,6 +3193,40 @@ mod tests {
             matches!(err, PatchError::Fixed(ref msg)
                 if msg.contains("8080") && msg.contains("9090") && msg.contains("restart")),
             "the refusal should name both values and the remedy, got: {err}"
+        );
+    }
+
+    #[test]
+    fn a_unix_socket_is_anchored_to_the_config_file_and_empty_means_none() {
+        let cfg = resolve("/etc/sismatic", "http:\n  socket: run/sismatic.sock\n");
+        assert_eq!(
+            cfg.http.socket,
+            Some(PathBuf::from("/etc/sismatic/run/sismatic.sock"))
+        );
+        let cfg = resolve("/etc/sismatic", "http:\n  socket: /run/sismatic.sock\n");
+        assert_eq!(cfg.http.socket, Some(PathBuf::from("/run/sismatic.sock")));
+        let cfg = resolve("/etc/sismatic", "http:\n  socket: ''\n");
+        assert_eq!(cfg.http.socket, None);
+        // A socket is added beside TCP, never instead of it.
+        assert_eq!(cfg.http.port, DEFAULT_PORT);
+    }
+
+    #[test]
+    fn the_unix_socket_is_fixed_but_sending_it_back_is_no_change() {
+        let text = "http:\n  socket: /run/sismatic.sock\n";
+        let before = resolve("/etc/sismatic", text);
+        let after = applied(
+            text,
+            r#"{"http":{"host":"127.0.0.1","port":8080,"socket":"/run/sismatic.sock"}}"#,
+        );
+        assert_eq!(after, before);
+
+        let err = patch(text, r#"{"http":{"host":"127.0.0.1","port":8080}}"#)
+            .expect_err("dropping the socket needs a restart");
+        assert!(
+            matches!(err, PatchError::Fixed(ref msg)
+                if msg.contains("/run/sismatic.sock") && msg.contains("restart")),
+            "got: {err}"
         );
     }
 

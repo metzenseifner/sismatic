@@ -1,0 +1,1200 @@
+[
+  {
+    "name": "health",
+    "description": "Check that sismatic-server is up",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Check that sismatic-server is up",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "version",
+    "description": "Show the client and server versions",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show the client and server versions",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "catalog_reads",
+    "description": "List the fields the server can read, with their aliases",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List the fields the server can read, with their aliases",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "catalog_writes",
+    "description": "List the commands, metadata fields and settings the server can write",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List the commands, metadata fields and settings the server can write",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "fleet_devices",
+    "description": "Show the latest reads across the fleet, one row per device",
+    "inputSchema": {
+      "properties": {
+        "after": {
+          "default": null,
+          "description": "Continue after this device id (the previous page's `next`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "devices": {
+          "default": null,
+          "description": "Only these devices, comma-separated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "default": null,
+          "description": "Only these fields, comma-separated, e.g. RUNNING_STATE,FIRMWARE.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter": {
+          "default": null,
+          "description": "Keep only the elements of a list value that match, e.g.\nRECORDING_EVENTS.state:archive_failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "default": null,
+          "description": "Only the members of this group.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "description": "At most this many devices per page.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "where": {
+          "default": null,
+          "description": "Keep a read only if it matches, e.g. RUNNING_STATE:stopped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show the latest reads across the fleet, one row per device",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "fleet_groups",
+    "description": "Show each group's fields and whether its members agree",
+    "inputSchema": {
+      "properties": {
+        "after": {
+          "default": null,
+          "description": "Continue after this group id (the previous page's `next`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "default": null,
+          "description": "Only these fields, comma-separated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filter": {
+          "default": null,
+          "description": "Keep only the elements of a list value that match, e.g.\nRECORDING_EVENTS.state:archive_failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groups": {
+          "default": null,
+          "description": "Only these groups, comma-separated.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "description": "At most this many groups per page.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sync": {
+          "default": null,
+          "description": "Only groups in this state: in_sync, drifted or unknown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "where": {
+          "default": null,
+          "description": "Keep a read only if it matches, e.g. RUNNING_STATE:stopped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show each group's fields and whether its members agree",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_fields",
+    "description": "Show the latest read of every field of a device or group",
+    "inputSchema": {
+      "properties": {
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "filter": {
+          "default": null,
+          "description": "Keep only the elements of a list value that match, e.g.\nRECORDING_EVENTS.state:archive_failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "where": {
+          "default": null,
+          "description": "Keep a read only if it matches, e.g. RUNNING_STATE:stopped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show the latest read of every field of a device or group",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_field",
+    "description": "Show the latest read of one field of a device or group, with its timestamp",
+    "inputSchema": {
+      "properties": {
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "field": {
+          "description": "The field, e.g. RUNNING_STATE or firmware. Case and - versus _ do not\nmatter; `sisctl catalog reads` lists them.",
+          "type": "string"
+        },
+        "filter": {
+          "default": null,
+          "description": "Keep only the elements of a list value that match, e.g.\nRECORDING_EVENTS.state:archive_failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "where": {
+          "default": null,
+          "description": "Keep a read only if it matches, e.g. RUNNING_STATE:stopped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "field"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show the latest read of one field of a device or group, with its timestamp",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "read_history",
+    "description": "Show the stored history of one field of a device or group",
+    "inputSchema": {
+      "properties": {
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "end": {
+          "default": null,
+          "description": "Latest read, RFC 3339.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "field": {
+          "description": "The field, e.g. RUNNING_STATE.",
+          "type": "string"
+        },
+        "filter": {
+          "default": null,
+          "description": "Keep only the elements of a list value that match, e.g.\nRECORDING_EVENTS.state:archive_failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": null,
+          "description": "At most this many reads, newest first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "default": null,
+          "description": "Earliest read, RFC 3339, e.g. 2026-12-15T00:00:00Z.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "where": {
+          "default": null,
+          "description": "Keep a read only if it matches, e.g. RUNNING_STATE:stopped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "field"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show the stored history of one field of a device or group",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "record_start",
+    "description": "Start recording on a device or group, and wait for the outcome",
+    "inputSchema": {
+      "properties": {
+        "detach": {
+          "default": false,
+          "description": "Return as soon as the server accepts the write, with its ids, instead of\nwaiting for the device's answer.",
+          "type": "boolean"
+        },
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "key": {
+          "default": null,
+          "description": "Idempotency key. Repeat a key to retry a write safely, even from another\nprocess; the server returns the original write for it. Default: a fresh\nrandom key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait for the outcome, e.g. 30s or 2m. Default 30s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Start recording on a device or group, and wait for the outcome",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "record_stop",
+    "description": "Stop the recording on a device or group, and wait for the outcome",
+    "inputSchema": {
+      "properties": {
+        "detach": {
+          "default": false,
+          "description": "Return as soon as the server accepts the write, with its ids, instead of\nwaiting for the device's answer.",
+          "type": "boolean"
+        },
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "key": {
+          "default": null,
+          "description": "Idempotency key. Repeat a key to retry a write safely, even from another\nprocess; the server returns the original write for it. Default: a fresh\nrandom key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait for the outcome, e.g. 30s or 2m. Default 30s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Stop the recording on a device or group, and wait for the outcome",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "record_pause",
+    "description": "Pause the recording on a device or group, and wait for the outcome",
+    "inputSchema": {
+      "properties": {
+        "detach": {
+          "default": false,
+          "description": "Return as soon as the server accepts the write, with its ids, instead of\nwaiting for the device's answer.",
+          "type": "boolean"
+        },
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "key": {
+          "default": null,
+          "description": "Idempotency key. Repeat a key to retry a write safely, even from another\nprocess; the server returns the original write for it. Default: a fresh\nrandom key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait for the outcome, e.g. 30s or 2m. Default 30s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Pause the recording on a device or group, and wait for the outcome",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "record_status",
+    "description": "Show the recording state the server has accepted for a device or group",
+    "inputSchema": {
+      "properties": {
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show the recording state the server has accepted for a device or group",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "meta_set",
+    "description": "Write a metadata field (e.g. title) on a device or group; refused while recording",
+    "inputSchema": {
+      "properties": {
+        "detach": {
+          "default": false,
+          "description": "Return as soon as the server accepts the write, with its ids, instead of\nwaiting for the device's answer.",
+          "type": "boolean"
+        },
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "field": {
+          "description": "The field, e.g. title. `sisctl catalog writes` lists them.",
+          "type": "string"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "key": {
+          "default": null,
+          "description": "Idempotency key. Repeat a key to retry a write safely, even from another\nprocess; the server returns the original write for it. Default: a fresh\nrandom key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait for the outcome, e.g. 30s or 2m. Default 30s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The value to write.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "field",
+        "value"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Write a metadata field (e.g. title) on a device or group; refused while recording",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "setting_set",
+    "description": "Write a device setting on a device or group",
+    "inputSchema": {
+      "properties": {
+        "detach": {
+          "default": false,
+          "description": "Return as soon as the server accepts the write, with its ids, instead of\nwaiting for the device's answer.",
+          "type": "boolean"
+        },
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "field": {
+          "description": "The field, e.g. title. `sisctl catalog writes` lists them.",
+          "type": "string"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "key": {
+          "default": null,
+          "description": "Idempotency key. Repeat a key to retry a write safely, even from another\nprocess; the server returns the original write for it. Default: a fresh\nrandom key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait for the outcome, e.g. 30s or 2m. Default 30s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The value to write.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "field",
+        "value"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Write a device setting on a device or group",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "reboot",
+    "description": "Reboot a device or every member of a group; refused while recording",
+    "inputSchema": {
+      "properties": {
+        "detach": {
+          "default": false,
+          "description": "Return as soon as the server accepts the write, with its ids, instead of\nwaiting for the device's answer.",
+          "type": "boolean"
+        },
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "key": {
+          "default": null,
+          "description": "Idempotency key. Repeat a key to retry a write safely, even from another\nprocess; the server returns the original write for it. Default: a fresh\nrandom key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait for the outcome, e.g. 30s or 2m. Default 30s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Reboot a device or every member of a group; refused while recording",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "write_inspect",
+    "description": "Show one write and where it has got to",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "The id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show one write and where it has got to",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "write_wait",
+    "description": "Wait until writes settle, and show their outcome",
+    "inputSchema": {
+      "properties": {
+        "ids": {
+          "description": "Write ids, as a write printed them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeout": {
+          "default": null,
+          "description": "How long to wait, e.g. 30s or 2m. Default 30s.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Wait until writes settle, and show their outcome",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "write_history",
+    "description": "List the writes submitted to a device or group, newest first",
+    "inputSchema": {
+      "properties": {
+        "device": {
+          "default": false,
+          "description": "The id names a device.",
+          "type": "boolean"
+        },
+        "group": {
+          "default": false,
+          "description": "The id names a group.",
+          "type": "boolean"
+        },
+        "target": {
+          "description": "The device or group id. Devices and groups share one id namespace, so\nthe id alone says which; the device and group flags skip the lookup.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List the writes submitted to a device or group, newest first",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_list",
+    "description": "List the configured devices and their connection status",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List the configured devices and their connection status",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_inspect",
+    "description": "Show one device's configuration and latest reads",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "The id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show one device's configuration and latest reads",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_add",
+    "description": "Add a device to the running inventory",
+    "inputSchema": {
+      "properties": {
+        "body": {
+          "additionalProperties": true,
+          "description": "The body, as the server's route takes it. For a device: host (required),\nid, port, username, password, eager, disabled_fields and the timing keys\nof a devices file entry. For a group: devices (required), id,\nbarrier_timeout_secs, barrier.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Add a device to the running inventory",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_update",
+    "description": "Replace a device's configuration",
+    "inputSchema": {
+      "properties": {
+        "body": {
+          "additionalProperties": true,
+          "description": "The body, as for the matching add.",
+          "type": "object"
+        },
+        "id": {
+          "description": "The id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "body"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Replace a device's configuration",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "device_rm",
+    "description": "Remove a device; its queued writes are canceled",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "The id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Remove a device; its queued writes are canceled",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "group_list",
+    "description": "List the configured groups and their members",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "List the configured groups and their members",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "group_inspect",
+    "description": "Show one group",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "The id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show one group",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "group_add",
+    "description": "Add a group of existing devices",
+    "inputSchema": {
+      "properties": {
+        "body": {
+          "additionalProperties": true,
+          "description": "The body, as the server's route takes it. For a device: host (required),\nid, port, username, password, eager, disabled_fields and the timing keys\nof a devices file entry. For a group: devices (required), id,\nbarrier_timeout_secs, barrier.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Add a group of existing devices",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "group_update",
+    "description": "Replace a group's members or barrier",
+    "inputSchema": {
+      "properties": {
+        "body": {
+          "additionalProperties": true,
+          "description": "The body, as for the matching add.",
+          "type": "object"
+        },
+        "id": {
+          "description": "The id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "body"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Replace a group's members or barrier",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "group_rm",
+    "description": "Remove a group; its member devices stay",
+    "inputSchema": {
+      "properties": {
+        "id": {
+          "description": "The id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Remove a group; its member devices stay",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "inventory_export",
+    "description": "Print the running inventory as a devices file",
+    "inputSchema": {
+      "properties": {
+        "format": {
+          "default": null,
+          "description": "toml (the default), yaml or json.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "include_secrets": {
+          "default": false,
+          "description": "Include passwords. Off by default, so an export is safe to share.",
+          "type": "boolean"
+        },
+        "promote_auto_disabled_fields_to_disabled_fields": {
+          "default": false,
+          "description": "Write each device's auto-disabled fields into its disabled_fields.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Print the running inventory as a devices file",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "inventory_reset",
+    "description": "Drop every runtime inventory change and go back to the devices file",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Drop every runtime inventory change and go back to the devices file",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "config_show",
+    "description": "Show the settings the server is running under",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Show the settings the server is running under",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "config_patch",
+    "description": "Change some server settings (polling, retention, relay); may shrink stored history",
+    "inputSchema": {
+      "properties": {
+        "body": {
+          "additionalProperties": true,
+          "description": "The body, as the server's route takes it. For a device: host (required),\nid, port, username, password, eager, disabled_fields and the timing keys\nof a devices file entry. For a group: devices (required), id,\nbarrier_timeout_secs, barrier.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Change some server settings (polling, retention, relay); may shrink stored history",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "config_reload",
+    "description": "Read the server's config file again",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Read the server's config file again",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

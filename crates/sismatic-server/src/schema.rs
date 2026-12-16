@@ -634,6 +634,7 @@ mod tests {
             "store.cleanup_on_remove",
             "http.host",
             "http.port",
+            "http.socket",
         ] {
             assert!(
                 paths.iter().any(|p| p == expected),
@@ -646,7 +647,7 @@ mod tests {
     /// fail the test above; a walk that invented one fails here.
     #[test]
     fn the_reflection_names_nothing_the_document_does_not_hold() {
-        assert_eq!(paths().len(), 12, "unexpected key set: {:?}", paths());
+        assert_eq!(paths().len(), 13, "unexpected key set: {:?}", paths());
     }
 
     /// The version is a key of the document and not a variable: the

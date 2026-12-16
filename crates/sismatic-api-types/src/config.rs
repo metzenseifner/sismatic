@@ -214,7 +214,8 @@ pub struct RelaySettings {
     pub max_attempts: u32,
 }
 
-/// The socket the server is bound to.
+/// The sockets the server is bound to: always a TCP `host:port`, and a Unix
+/// socket beside it when one is configured.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -224,6 +225,16 @@ pub struct HttpSettings {
     pub host: String,
     #[cfg_attr(feature = "openapi", schema(example = 8080))]
     pub port: u16,
+    /// The Unix socket the API is also served on, if any. A local client
+    /// reaches the server through it with no TCP port open to it, and who may
+    /// connect is settled by the file's owner, group and mode.
+    ///
+    /// Absent rather than `null` when unset, so a document read from a server
+    /// without one can be sent back to it in a patch unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[cfg_attr(feature = "openapi", schema(example = "/run/sismatic/sismatic.sock"))]
+    pub socket: Option<String>,
 }
 
 /// A change to some of the settings — the body of `PATCH /v1/config`.
@@ -358,6 +369,7 @@ mod tests {
             http: HttpSettings {
                 host: "127.0.0.1".to_owned(),
                 port: 8080,
+                socket: None,
             },
             inventory: InventorySettings {
                 config_path: "/etc/sismatic/inventory.toml".to_owned(),
