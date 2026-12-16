@@ -403,7 +403,21 @@ impl SocketFile {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
-        let listener = UnixListener::bind(path)?;
+        let listener = UnixListener::bind(path).map_err(|e| {
+            // The OS's own words name neither the setting nor the path, and
+            // the commonest cause, a path over the kernel's limit, reads as
+            // "path must be shorter than SUN_LEN".
+            let hint = if e.kind() == ErrorKind::InvalidInput {
+                "; a socket path is limited to about 100 bytes (104 on macOS, 108 on Linux), \
+                 so choose a shorter one, such as /run/sismatic/sismatic.sock"
+            } else {
+                ""
+            };
+            Error::new(
+                e.kind(),
+                format!("http.socket {}: {e}{hint}", path.display()),
+            )
+        })?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
         info!(socket = %path.display(), "serving on a unix socket");
         Ok(Self {
@@ -805,5 +819,17 @@ mod socket_file_tests {
             std::fs::read_to_string(&path).expect("kept"),
             "not a socket"
         );
+    }
+    /// The commonest misconfiguration, a path over the kernel's length limit,
+    /// names the setting, the path and the limit rather than only `SUN_LEN`.
+    #[test]
+    fn a_path_too_long_names_the_setting_and_the_limit() {
+        let dir = scratch("long");
+        let path = dir.with_file_name(format!("{}.sock", "x".repeat(120)));
+        let err = SocketFile::bind(&path).expect_err("over the limit on every unix");
+        let message = err.to_string();
+        assert!(message.starts_with("http.socket "), "{message}");
+        assert!(message.contains(&*path.to_string_lossy()), "{message}");
+        assert!(message.contains("about 100 bytes"), "{message}");
     }
 }
