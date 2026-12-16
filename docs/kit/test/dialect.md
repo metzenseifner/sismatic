@@ -34,11 +34,11 @@ A raw use: `\allowbreak`{=latex}.
 ```{.toml .roles file="Cargo.toml" start="[workspace.metadata.architecture.kinds.inbound]" end="dev-may-depend-on"}
 ```
 
-```{.toml file="Cargo.toml" start="[[workspace.metadata.architecture.exceptions]]" end="reason" gap="kinds worker to root" tint-crate='«from» = "sismatic-cli"'}
+```{.toml file="Cargo.toml" start="[[workspace.metadata.architecture.unreachable]]" end="reason" gap="kinds worker to root" tint-crate='«from» = ['}
 ```
 
 ::: caption
-The inbound kind and the exception, in `Cargo.toml`.
+The inbound kind and the reachability rule, in `Cargo.toml`.
 :::
 :::
 

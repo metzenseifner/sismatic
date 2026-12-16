@@ -580,6 +580,36 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # sismatic-sdk, the pure-Python client of the HTTP API: one universal wheel
+  # (py3-none-any), so one runner and no build matrix. Its tests, mypy and the
+  # end-to-end run against a live server are `check` matrix entries
+  # (python-sdk, python-sdk-generated, clients-e2e); this job only packages it.
+  sdk-wheel:
+    name: Python SDK wheel
+    needs: deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/nix
+        with:
+          family: check
+
+      # Copy from the store path nix prints rather than from an out-link:
+      # python-sdk-wheel is the `dist` output, so `--out-link X` would be
+      # named `X-dist`, and a glob on `X/` matches nothing.
+      - name: Build and stage wheel
+        run: |
+          out=$(nix build .#python-sdk-wheel --no-link --print-out-paths --print-build-logs)
+          mkdir -p sdk-dist
+          cp -L "$out"/*.whl sdk-dist/
+          ls -l sdk-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-wheel
+          path: sdk-dist/*.whl
+          if-no-files-found: error
+
   # The single required status check on `main` (ruleset: protect-trunk).
   #
   # The jobs above fan out into names that cannot be enumerated in a branch
@@ -615,6 +645,7 @@ jobs:
         container,
         wheels,
         sdist,
+        sdk-wheel,
         docs,
         prune-cargo-cache,
       ]
@@ -639,7 +670,7 @@ jobs:
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [check, crate, binaries, container, wheels, sdist, docs]
+    needs: [check, crate, binaries, container, wheels, sdist, sdk-wheel, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -708,15 +739,51 @@ jobs:
 
       # Gather only the Python distributions. The pipeline also uploads the
       # sismatic-server tarballs and a crate tarball, neither of which is a
-      # PyPI artifact.
+      # PyPI artifact, and the sismatic-sdk wheel, which belongs to another
+      # PyPI project and is published by `publish-pypi-sdk` below; uploading it
+      # here would be refused by this project's Trusted Publisher and fail the
+      # whole upload.
       - name: Collect wheels + sdist
         run: |
           mkdir -p dist
           find artifacts \( -name '*.whl' -o -name '*.tar.gz' \) \
             -not -name 'sismatic-server-*' -not -name '*crate*' \
+            -not -name 'sismatic_sdk-*' \
             -exec cp -n {} dist/ \;
           echo "Files to publish:"
           ls -l dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          print-hash: true
+
+  # On a v* tag, ship the sismatic-sdk wheel to its own PyPI project. Inline in
+  # this file for the attestation reason given above `publish-pypi`.
+  #
+  # Off until a maintainer turns it on, because it needs set-up nothing in this
+  # repository can do: a `sismatic-sdk` project on PyPI with a Trusted Publisher
+  # for this workflow file and the `pypi-sdk` environment. Then set the
+  # repository variable PUBLISH_SISMATIC_SDK to `true`. Until then the job is
+  # skipped rather than failing every release.
+  publish-pypi-sdk:
+    name: Publish sismatic-sdk to PyPI
+    if: startsWith(github.ref, 'refs/tags/') && vars.PUBLISH_SISMATIC_SDK == 'true'
+    needs: [check, sdk-wheel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi-sdk
+      url: https://pypi.org/project/sismatic-sdk/
+    permissions:
+      id-token: write
+    steps:
+      - name: Download the SDK wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: sdk-wheel
+          path: dist
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

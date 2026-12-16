@@ -129,6 +129,13 @@
             "integer",
             "null"
           ]
+        },
+        "socket": {
+          "description": "A Unix socket to serve the API on as well, e.g. `/run/sismatic/sismatic.sock`. Unset by default.\n\nIt adds a listener rather than replacing one: `host` and `port` are still bound, so a client on another machine reaches the server over TCP while one on this machine can use the socket. The file is created with mode `0660`, so access is granted by the socket's group, the way `docker.sock` grants it. A stale socket left by a process that died is removed at startup; a path that is not a socket, or one a running server still answers on, is refused.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"

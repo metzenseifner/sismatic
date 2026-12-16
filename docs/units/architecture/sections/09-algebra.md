@@ -6,11 +6,11 @@ edge, a closure test per path, and an inequality per edge. @prop:closure
 shows that the closure test can fail only through an exception.
 :::
 
-Let $C$ be the [12]{.value of="crates"} workspace crates, $K$ the
-[10]{.value of="kinds"} kinds,
+Let $C$ be the [14]{.value of="crates"} workspace crates, $K$ the
+[11]{.value of="kinds"} kinds,
 $T = \{\mathsf{normal}, \mathsf{dev}, \mathsf{build}\}$ the edge kinds, and
 $E \subseteq C \times C \times T$ the internal edges
-([31]{.value of="internal-edges"} of them).
+([34]{.value of="internal-edges"} of them).
 
 | Plain English | Algebra |
 |------------------------------------|------------------------------------|
@@ -46,9 +46,9 @@ $(F \times G) \cap M^{+} = \emptyset$, a contradiction.
 :::
 
 For the rule of `Cargo.toml`, $F$ is
-[contract, ports, store-adapter, inbound]{.value of="unreachable:from"} and
+[contract, ports, store-adapter, inbound, client-library, client]{.value of="unreachable:from"} and
 $G$ is [domain, mapping, worker]{.value of="unreachable:to"}. From $F$,
-$M^{+}$ reaches only [contract, ports]{.value of="closure:from-F"}, so
+$M^{+}$ reaches only [client-library, contract, ports]{.value of="closure:from-F"}, so
 $(F \times G) \cap M^{+}$ is [empty]{.value of="closure:overlap"}: the rule
 holds for every graph the matrix admits, and M6 needs an exception to break
 it.
@@ -56,7 +56,7 @@ it.
 ::: {.proposition #prop:fixpoint title="The fixed point is reached in at most |C| steps"}
 `grow` maps $S \mapsto S \cup \mathrm{succ}(S)$, which is monotone and
 bounded by $C$; each step that does not stop adds at least one crate, so
-`reachable` returns after at most $|C| =$ [12]{.value of="crates"} steps, and
+`reachable` returns after at most $|C| =$ [14]{.value of="crates"} steps, and
 its result is $\mathrm{reach}(a)$.
 :::
 

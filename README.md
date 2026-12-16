@@ -54,7 +54,11 @@ $ curl localhost:8080/v1/reads/devices/atrium-101/fields/RUNNING_STATE
   - [Device groups](#device-groups)
   - [Field vetoes](#field-vetoes)
   - [Retention and the memory budget](#retention-and-the-memory-budget)
-- [Other ways to drive it](#other-ways-to-drive-it)
+- [Clients](#clients)
+  - [sisctl](#sisctl)
+  - [sisctl mcp](#sisctl-mcp)
+  - [Python: sismatic-sdk](#python-sismatic-sdk)
+- [Lab use without a server](#lab-use-without-a-server)
 - [Architecture](#architecture)
 - [Development](#development)
   - [The simulated device](#the-simulated-device)
@@ -196,6 +200,14 @@ $ curl 'localhost:8080/v1/reads/devices/atrium-101/fields/RUNNING_STATE/history?
 
 # start every recorder in room 5, together
 $ curl -X POST localhost:8080/v1/writes/groups/room-5/recording/start
+```
+
+Or with [`sisctl`](#sisctl), which waits for the recorders' answers and turns
+refusals into exit codes:
+
+```console
+$ sisctl read get atrium-101 RUNNING_STATE
+$ sisctl record start room-5
 ```
 
 Then open <http://localhost:8080/api> for the full interactive API reference.
@@ -577,6 +589,7 @@ nothing" are opposite readings of it and only one of them is safe. Write `foreve
 | ------ | ----------- | --------------------------- |
 | `host` | `127.0.0.1` | Interface to bind.          |
 | `port` | `8080`      | Port to bind.               |
+| `socket` | unset     | A Unix socket to serve on **as well**, e.g. `/run/sismatic/sismatic.sock`. TCP stays bound for clients on other machines. Created with mode `0660`, so the socket's group decides who may connect; a stale socket left by a crash is cleared at startup, and anything else at that path is refused. |
 
 #### `intent_relay`
 
@@ -1188,24 +1201,107 @@ The latest reading of each field is never expired or evicted. It is bounded by t
 configuration rather than by uptime, and dropping it would make a recorder that went
 quiet look like one that never reported.
 
-## Other ways to drive it
+## Clients
 
-The server is the main use case, but the same core is reachable two other ways. Both
-read the **same inventory** described above.
+Every client below talks to a running `sismatic-server` over its HTTP API, the
+way `docker` talks to `dockerd`, so everything the server guarantees applies to
+every call: one owner per device, group commands that start together, and
+refusals while a recording is in progress. None of them can reach a recorder any
+other way; the workspace's dependency check enforces that for the Rust crates,
+and the SDK's own check for the Python one.
 
-### CLI
+### sisctl
 
 ```console
-$ sismatic --config inventory.yaml ids
-$ sismatic --config inventory.yaml groups
-$ sismatic --config inventory.yaml query atrium-101 firmware
-$ sismatic --config inventory.yaml command room-5 start
-$ sismatic --config inventory.yaml register atrium-101 title "Week 4 — Lecture"
+$ sisctl --host unix:///run/sismatic/sismatic.sock health   # or --host 10.0.0.5:8080
+$ sisctl device ls
+$ sisctl read get atrium-101 firmware        # the stored read, with when it was taken
+$ sisctl meta set room-5 title "Week 4 — Lecture"
+$ sisctl record start room-5                 # waits for every member's answer
+$ sisctl record stop room-5 -d               # returns the write ids at once
+$ sisctl write wait <id>...
+$ sisctl reboot atrium-101 --yes
 ```
 
-Run it from the flake with `nix run . -- --help`.
+- **Which server.** `--host`, else `SISMATIC_HOST`, else a named context
+  (`sisctl context create lab --server unix:///run/sismatic/sismatic.sock --use`),
+  else `http://127.0.0.1:8080`. `http://HOST:PORT` reaches a server on another
+  machine; `unix:///PATH` reaches one on this machine through its
+  [`http.socket`](#http).
+- **Ids.** Devices and groups share one namespace, so `room-5` alone says which;
+  `--device` or `--group` skips the lookup.
+- **Writes wait** for the device's answer and print its echo; `-d` returns as soon
+  as the server has queued them. Each write carries an idempotency key, so a
+  retried command never starts a second recording; `--key` lets a script choose
+  it. A metadata or setting name the server's catalog does not list is refused
+  with a `400`, and nothing is queued.
+- **Output** is a table on a terminal and JSON otherwise (`-o json|yaml|table`,
+  `-q` for ids only).
+- **Exit codes**: 0 ok, 1 other, 2 usage or a bad name, 3 not found, 4 refused
+  by the recorder's state (already recording, metadata frozen, …), 5 device
+  error, 6 write failed, 7 write canceled, 8 timed out waiting (still queued),
+  9 server unreachable.
+- `reboot`, `device rm`, `group rm`, `inventory reset` and `config patch` ask
+  first, and need `--yes` when stdin is not a terminal.
 
-### Python
+`nix run .#sisctl -- --help`, or `nix build .#sisctl`.
+
+### sisctl mcp
+
+The same operations as MCP tools, over stdio, for an agent:
+
+```console
+$ claude mcp add sismatic -- sisctl --host unix:///run/sismatic/sismatic.sock mcp --read-only
+```
+
+Tools are generated from the operation table in `sismatic-client`, so each tool
+is the command of the same name (`record_start` is `sisctl record start`), with
+the same parameters, the same JSON result and the same refusals. Reads carry
+`readOnlyHint`; reboots, removals and config patches carry `destructiveHint` and
+are hidden unless allowed by class: `--allow reboot,inventory,config`.
+`--read-only` exposes reads only. A tool error carries the server's code,
+rejection and the exit code the command would have returned.
+
+### Python: sismatic-sdk
+
+```console
+$ pip install sismatic-sdk
+```
+
+```py
+from sismatic_sdk import Client
+
+with Client("unix:///run/sismatic/sismatic.sock") as c:
+    print(c.device("atrium-101").field("firmware"))
+    c.group("room-5").start_recording().wait(timeout=30)
+```
+
+Pure Python (3.10+, `httpx` and `pydantic`), with models generated from the
+server's OpenAPI document and field names as `Literal` types generated from its
+catalogs, so a misspelled field is a type error. See its
+[README](./clients/python-sdk/README.md).
+
+## Lab use without a server
+
+For a lab bench, two front-ends drive recorders directly over SSH, with no
+server, store or relay in between. They read the **same inventory** described
+above, and they bypass every guarantee the server gives, which is the point on a
+bench and the reason not to use them on a fleet.
+
+### sislab
+
+```console
+$ sislab --config inventory.yaml ids
+$ sislab --config inventory.yaml groups
+$ sislab --config inventory.yaml query atrium-101 firmware
+$ sislab --config inventory.yaml command room-5 start
+$ sislab --config inventory.yaml register atrium-101 title "Week 4 — Lecture"
+```
+
+`nix run .#sislab -- --help`. It is the command line that used to be called
+`sismatic`; `sisctl` is the one that goes through the server.
+
+### Python: sismatic
 
 ```console
 $ pip install sismatic
@@ -1227,11 +1323,13 @@ dictionary. The wheel ships a PEP 561 `py.typed` marker and a type stub, so edit
 and `mypy` see full signatures including the accepted instruction names.
 
 Full API docs: <https://metzenseifner.github.io/sismatic/> ·
-[SDK README](./crates/sismatic-python-sdk/README.md)
+[README](./crates/sismatic-python-facade/README.md)
 
 ## Architecture
 
-The load-bearing rule is that **no frontend has a compile path to `sismatic-core`**.
+The load-bearing rule is that **neither the request side nor any client has a compile
+path to `sismatic-core`**; only the two lab facades, `sislab` and `sismatic`, do, on
+purpose.
 The two halves of the system meet across a storage port, and only the composition root
 knows the read and write traits are one object.
 
@@ -1245,8 +1343,11 @@ knows the read and write traits are one object.
 | [`sismatic-store-memory`](./crates/sismatic-store-memory)         | The in-memory adapter the server runs on today and the tests run on always. |
 | [`sismatic-sync`](./crates/sismatic-sync)                         | The poll loops, and the only place the device model and the wire contract meet. |
 | [`sismatic-intent-relay`](./crates/sismatic-intent-relay)         | Drains queued write intents from the outbox to devices.                  |
-| [`sismatic-cli`](./crates/sismatic-cli)                           | The command-line facade.                                                 |
-| [`sismatic-python-sdk`](./crates/sismatic-python-sdk/README.md)   | The blocking Python facade, shipped as an `abi3` wheel.                   |
+| [`sismatic-client`](./crates/sismatic-client)                     | The HTTP client library: TCP or Unix socket, typed errors, idempotent writes, the operation table. Depends on the wire contract only. |
+| [`sisctl`](./crates/sisctl)                                       | The command line of the server, and its MCP mode. Built on `sismatic-client`. |
+| [`sismatic-sdk`](./clients/python-sdk/README.md)                  | The Python client of the HTTP API; pure Python, outside Cargo.            |
+| [`sislab`](./crates/sislab)                                       | The lab command line: dials devices directly, no server.                 |
+| [`sismatic-python-facade`](./crates/sismatic-python-facade/README.md) | The lab Python package `sismatic`: blocking, direct, an `abi3` wheel.   |
 
 ## Development
 

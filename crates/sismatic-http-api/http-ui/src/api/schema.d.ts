@@ -1518,7 +1518,10 @@ export interface components {
             group: string;
             members: components["schemas"]["MemberWrites"][];
         };
-        /** @description The socket the server is bound to. */
+        /**
+         * @description The sockets the server is bound to: always a TCP `host:port`, and a Unix
+         *     socket beside it when one is configured.
+         */
         HttpSettings: {
             /** @example 127.0.0.1 */
             host: string;
@@ -1527,6 +1530,16 @@ export interface components {
              * @example 8080
              */
             port: number;
+            /**
+             * @description The Unix socket the API is also served on, if any. A local client
+             *     reaches the server through it with no TCP port open to it, and who may
+             *     connect is settled by the file's owner, group and mode.
+             *
+             *     Absent rather than `null` when unset, so a document read from a server
+             *     without one can be sent back to it in a patch unchanged.
+             * @example /run/sismatic/sismatic.sock
+             */
+            socket?: string | null;
         };
         /**
          * @description One name the server answers to, as a caller meets it.
@@ -3598,6 +3611,15 @@ export interface operations {
                     "application/json": components["schemas"]["Acceptance"];
                 };
             };
+            /** @description The catalog at `GET /v1/writes` does not list this name on this route — misspelled, or a name the other of the `metadata` and `settings` routes writes. Nothing is recorded. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description No device has this id, or the id names a device group — which is refused here and carries the `/v1/writes/groups` URL that does the same thing. The catalog is the configured set, so both are claims about the devices file. */
             404: {
                 headers: {
@@ -3911,6 +3933,15 @@ export interface operations {
                     "application/json": components["schemas"]["Acceptance"];
                 };
             };
+            /** @description The catalog at `GET /v1/writes` does not list this name on this route — misspelled, or a name the other of the `metadata` and `settings` routes writes. Nothing is recorded. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description No device has this id, or the id names a device group — which is refused here and carries the `/v1/writes/groups` URL that does the same thing. The catalog is the configured set, so both are claims about the devices file. */
             404: {
                 headers: {
@@ -4003,6 +4034,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Acceptance"];
+                };
+            };
+            /** @description The catalog at `GET /v1/writes` does not list this name on this route — misspelled, or a name the other of the `metadata` and `settings` routes writes. Nothing is recorded. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description No device group has this id. */
@@ -4316,6 +4356,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Acceptance"];
+                };
+            };
+            /** @description The catalog at `GET /v1/writes` does not list this name on this route — misspelled, or a name the other of the `metadata` and `settings` routes writes. Nothing is recorded. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
             /** @description No device group has this id. */

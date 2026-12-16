@@ -148,6 +148,37 @@ pub struct Ports {
 ///
 /// [`WriteStore`]: sismatic_store::WriteStore
 pub fn run(listener: TcpListener, ports: Ports, stamp: Stamp) -> Result<Server, std::io::Error> {
+    serve(
+        Listeners {
+            tcp: listener,
+            #[cfg(unix)]
+            unix: None,
+        },
+        ports,
+        stamp,
+    )
+}
+
+/// The sockets one application is served on: always a TCP listener, and on
+/// Unix a socket listener beside it when the deployment asked for one.
+///
+/// One application on both, not one per socket: a client on the socket and a
+/// client on the port see the same routes over the same ports, so neither can
+/// reach anything the other cannot. Both are bound by the caller, for the
+/// reason the module docs give for the TCP one.
+#[derive(Debug)]
+pub struct Listeners {
+    pub tcp: TcpListener,
+    #[cfg(unix)]
+    pub unix: Option<std::os::unix::net::UnixListener>,
+}
+
+/// [`run`] over every listener in `listeners`.
+///
+/// # Errors
+///
+/// As [`run`]: only a listener that cannot be turned into a serving socket.
+pub fn serve(listeners: Listeners, ports: Ports, stamp: Stamp) -> Result<Server, std::io::Error> {
     let Ports {
         store,
         catalog,
@@ -509,13 +540,19 @@ pub fn run(listener: TcpListener, ports: Ports, stamp: Stamp) -> Result<Server, 
             // than the root.
             .configure(|cfg| ui.apply(cfg))
     })
-    .listen(listener)?
-    // The composition root owns the process's shutdown signal (it has a sync
-    // driver to stop as well, in an order this crate knows nothing about).
-    // Left enabled, actix installs its own SIGINT/SIGTERM handlers and two
-    // owners race for one ctrl-c.
-    .disable_signals()
-    .run();
+    .listen(listeners.tcp)?;
+    #[cfg(unix)]
+    let server = match listeners.unix {
+        Some(socket) => server.listen_uds(socket)?,
+        None => server,
+    };
+    let server = server
+        // The composition root owns the process's shutdown signal (it has a sync
+        // driver to stop as well, in an order this crate knows nothing about).
+        // Left enabled, actix installs its own SIGINT/SIGTERM handlers and two
+        // owners race for one ctrl-c.
+        .disable_signals()
+        .run();
 
     Ok(server)
 }

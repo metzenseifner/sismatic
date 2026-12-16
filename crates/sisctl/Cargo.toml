@@ -1,0 +1,29 @@
+[package]
+name = "sisctl"
+description = "Command line for sismatic-server: drives recorders through the server's HTTP API, over TCP or a Unix socket, and serves the same operations as MCP tools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# A leaf binary nothing depends on, so it may say so (see release-plz.toml's
+# "publishable dependency" rule).
+publish = false
+
+[[bin]]
+name = "sisctl"
+path = "src/main.rs"
+
+[dependencies]
+# The client library, and through it the wire contract. Kind `client` may name
+# these two and no other workspace crate.
+sismatic-client = { workspace = true }
+sismatic-api-types = { workspace = true }
+clap = { workspace = true }
+clap_complete.workspace = true
+humantime.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-std"] }
+toml.workspace = true

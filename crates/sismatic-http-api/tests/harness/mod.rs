@@ -169,8 +169,18 @@ pub fn writes_catalog() -> WritesCatalog {
             &["START"],
             "Start recording.",
         )],
-        metadata: vec![instruction("TITLE", &[], "Recording title.")],
-        settings: vec![instruction("TIMEZONE", &[], "Configured timezone.")],
+        // Every name a write suite sends, because the routes admit only listed
+        // names. `PRESENTER`'s alias is how the suites check that an alias is
+        // admitted too.
+        metadata: vec![
+            instruction("TITLE", &[], "Recording title."),
+            instruction("PRESENTER", &["SPEAKER"], "Presenter name."),
+            instruction("SYSTEM_NAME", &[], "System name."),
+        ],
+        settings: vec![
+            instruction("TIMEZONE", &[], "Configured timezone."),
+            instruction("STREAM_2_NAME", &[], "Second stream's name."),
+        ],
     }
 }
 
@@ -200,6 +210,7 @@ pub fn settings() -> ConfigDocument {
         http: HttpSettings {
             host: "127.0.0.1".to_owned(),
             port: 8080,
+            socket: None,
         },
         inventory: InventorySettings {
             config_path: "/etc/sismatic/inventory.toml".to_owned(),

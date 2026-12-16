@@ -58,7 +58,7 @@ each run by the docs build.
 D4 passes cargo-deny because `sismatic-http-api` is a wrapper of
 `sismatic-store-memory` for its tests, and a `wrappers` list does not separate
 a dev-dependency from a normal one. A dependency on any crate without a ban
-([sismatic-api-types, sismatic-catalog-macros, sismatic-cli, sismatic-python-sdk, sismatic-server, sismatic-store]{.value of="crates-without-ban"})
+([sisctl, sislab, sismatic-api-types, sismatic-catalog-macros, sismatic-client, sismatic-python-facade, sismatic-server, sismatic-store]{.value of="crates-without-ban"})
 passes cargo-deny whatever its source. Any crate may depend on a new crate
 until someone adds a ban for the new crate; the kind matrix instead fails a
 new crate until it has a kind (W1).

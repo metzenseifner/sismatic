@@ -18,7 +18,7 @@ critical section (`sismatic-store-memory/src/outbox.rs`,
 
 ::: {.generated of="kinds" #fig:kinds}
 ::: caption
-The [10]{.value of="kinds"} kinds of `Cargo.toml`, each framed in the kind
+The [11]{.value of="kinds"} kinds of `Cargo.toml`, each framed in the kind
 hue with its crates below. Solid green arrows are pairs of $M$
 (`may-depend-on`{.role-allowed}); dashed gray arrows are
 `dev-may-depend-on`{.role-allowed} pairs and the exceptions. A loop is a kind

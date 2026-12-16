@@ -132,7 +132,7 @@ pub use handlers::health_check;
 pub use inventory::{DynLiveInventory, InventoryRefusal, LiveInventory};
 pub use openapi::ApiDoc;
 pub use stamp::Stamp;
-pub use startup::{Ports, run};
+pub use startup::{Listeners, Ports, run, serve};
 
 /// The running server's stop handle, re-exported so the composition root can
 /// *name* the thing [`run`]'s `Server` hands it — a shutdown step it wants to

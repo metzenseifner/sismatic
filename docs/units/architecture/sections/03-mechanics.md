@@ -28,7 +28,7 @@ so any key below it is valid TOML that no Cargo command interprets.
 ```{.toml .roles file="Cargo.toml" start="[workspace.metadata.architecture.kinds.inbound]" before="# The device side"}
 ```
 
-```{.toml file="Cargo.toml" start="[[workspace.metadata.architecture.exceptions]]" end="reason = \"transitional:" gap="the remaining kinds" tint-crate='«from» = "sismatic-cli"' tint-target='«to» = "sismatic-core"'}
+```{.toml file="Cargo.toml" start="[[workspace.metadata.architecture.unreachable]]" end="reason = \"the request side" gap="the remaining kinds" tint-crate='«from» = [' tint-target='«to» = ['}
 ```
 
 ```{.out .roles evidence="fromtoml"}
@@ -75,7 +75,7 @@ phases in the order the file defines them.
 | Starts at | Phase | What it does | Value it yields |
 |----------|------------|------------------------------------------|----------------------------|
 | []{.src-line file="nix/dependency-graph/lib.nix" start="------ input"} | input | reads the root manifest and each member's manifest with `builtins.readFile` and `builtins.fromTOML` | `arch`; `members`, a list of `{ dir, manifest, name }` |
-| []{.src-line file="nix/dependency-graph/lib.nix" start="------ edges"} | edges | flattens `[dependencies]`, `[dev-dependencies]`{.role-opt}, `[build-dependencies]` and their `[target.*]` copies into records, then keeps the internal ones | `edges`, `internal` ([31]{.value of="internal-edges"} edges), `linking` |
+| []{.src-line file="nix/dependency-graph/lib.nix" start="------ edges"} | edges | flattens `[dependencies]`, `[dev-dependencies]`{.role-opt}, `[build-dependencies]` and their `[target.*]` copies into records, then keeps the internal ones | `edges`, `internal` ([34]{.value of="internal-edges"} edges), `linking` |
 | []{.src-line file="nix/dependency-graph/lib.nix" start="------ kinds"} | kinds | inverts the `crates` lists into `kindOf`{.role-kind} and collects members with zero or several kinds | `kindOf`{.role-kind}, `unkinded`, `multiKinded` |
 | []{.src-line file="nix/dependency-graph/lib.nix" start="------ the matrix"} | matrix | judges each internal edge against `allowedKinds`{.role-allowed} and `isException`{.role-opt} | `forbidden`, `staleExceptions` |
 | []{.src-line file="nix/dependency-graph/lib.nix" start="------ reachability"} | reachability | closes `linking` transitively and applies each `unreachable` rule | `pathViolations` |
@@ -107,7 +107,7 @@ before Nix creates any derivation, and later rules are not judged: a change
 that breaks two rules shows the first one, and the second after the first is
 fixed. The manifest reader of `lib.nix` replaces `cargo metadata`, which the
 evaluator cannot run; the docs build runs `cargo metadata` on the same tree
-and finds [31]{.value of="cargo-metadata-internal-edges"} internal edges, the
+and finds [34]{.value of="cargo-metadata-internal-edges"} internal edges, the
 same set as `lib.nix`.
 
 #### How a run passes {.unnumbered}

@@ -1,12 +1,12 @@
 [package]
-name = "sismatic-cli"
-description = "Command-line interface for driving Extron SIS devices over SSH"
+name = "sislab"
+description = "Lab command line that drives Extron SIS devices directly over SSH, bypassing sismatic-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "sismatic"
+name = "sislab"
 path = "src/main.rs"
 
 [dependencies]

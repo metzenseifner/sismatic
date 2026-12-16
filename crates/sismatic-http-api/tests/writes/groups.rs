@@ -482,3 +482,22 @@ async fn a_veto_never_refuses_a_recording_command() {
 
     assert_eq!(status, 202, "{body}");
 }
+
+/// The group routes admit only listed names too, and refuse the whole
+/// submission: no member gets a write the relay would fail.
+#[tokio::test]
+async fn a_group_write_of_an_unlisted_name_records_nothing() {
+    let (address, outbox) = spawn();
+
+    let (status, _, body) = put(&address, &format!("/groups/{GROUP}/settings/nope"), "x").await;
+
+    assert_eq!(status, 400, "got {body}");
+    assert_eq!(body["code"], "bad_instruction");
+    for member in [ATRIUM, ANNEX] {
+        let writes = outbox
+            .writes_for(member.to_owned())
+            .await
+            .expect("reading the log");
+        assert!(writes.is_empty(), "{member} got {writes:?}");
+    }
+}

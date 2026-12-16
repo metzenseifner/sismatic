@@ -1,5 +1,5 @@
 [package]
-name = "sismatic-python-sdk"
+name = "sismatic-python-facade"
 description = "Blocking Python facade for driving Extron SIS devices over SSH"
 version.workspace = true
 edition.workspace = true

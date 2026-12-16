@@ -10,7 +10,7 @@ description = "Blocking Python facade for driving Extron SIS devices over SSH"
 # The PyPI long description is the *Python* package's README, not the workspace
 # root one. PyPI serves it as static HTML with no repo behind it, so the SDK
 # README stands alone and uses absolute GitHub URLs for anything it links to.
-readme = "crates/sismatic-python-sdk/README.md"
+readme = "crates/sismatic-python-facade/README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
 classifiers = [
@@ -31,7 +31,7 @@ Documentation = "https://metzenseifner.github.io/sismatic/"
 # The Rust extension lives in a workspace member, not at the repo root. This
 # packaging manifest stays at the root (so it can point `readme`/`license` at
 # repo files) and directs maturin at the crate that produces the module.
-manifest-path = "crates/sismatic-python-sdk/Cargo.toml"
+manifest-path = "crates/sismatic-python-facade/Cargo.toml"
 # pyo3 is an *optional* dep, so maturin's auto-detection (which resolves
 # default features) never sees it and would fall back to cffi. Pin the
 # binding kind explicitly.
@@ -44,7 +44,7 @@ module-name = "sismatic"
 features = ["python"]
 # Ship a hand-authored Python layer alongside the compiled module: the PEP 561
 # `py.typed` marker and `__init__.pyi` type stub (generated from the Rust
-# instruction catalogs by `cargo run -p sismatic-python-sdk --bin gen_stub`).
+# instruction catalogs by `cargo run -p sismatic-python-facade --bin gen_stub`).
 # maturin drops the compiled extension into this package as
 # `sismatic/sismatic.abi3.so`.
-python-source = "crates/sismatic-python-sdk/python"
+python-source = "crates/sismatic-python-facade/python"

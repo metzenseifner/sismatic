@@ -158,9 +158,12 @@ async fn the_writes_root_lists_the_three_kinds_of_write_apart() {
             ],
             "metadata": [
                 {"name": "TITLE", "aliases": [], "description": "Recording title."},
+                {"name": "PRESENTER", "aliases": ["SPEAKER"], "description": "Presenter name."},
+                {"name": "SYSTEM_NAME", "aliases": [], "description": "System name."},
             ],
             "settings": [
                 {"name": "TIMEZONE", "aliases": [], "description": "Configured timezone."},
+                {"name": "STREAM_2_NAME", "aliases": [], "description": "Second stream's name."},
             ],
         })
     );
