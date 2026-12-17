@@ -1,7 +1,7 @@
 //! Named server addresses, as `docker context` keeps them.
 //!
 //! A context is a name for a host. One is current, and a command with no
-//! `--host` uses it, so switching between a lab server and the production one
+//! `--host` uses it, so switching between a staging server and the production one
 //! is `sisctl context use <name>` rather than a flag on every command.
 //!
 //! Which host a command talks to, first match wins:
@@ -16,9 +16,9 @@
 //! `$XDG_CONFIG_HOME/sisctl/config.toml`, else `~/.config/sisctl/config.toml`:
 //!
 //! ```toml
-//! current = "lab"
+//! current = "staging"
 //!
-//! [contexts.lab]
+//! [contexts.staging]
 //! host = "unix:///run/sismatic/sismatic.sock"
 //!
 //! [contexts.hall]

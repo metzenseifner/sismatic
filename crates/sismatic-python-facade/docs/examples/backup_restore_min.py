@@ -4,8 +4,9 @@
     python backup_restore_min.py backup  devices.yaml snapshot.json
     python backup_restore_min.py restore devices.yaml snapshot.json
 
-Field names are read at runtime from the type stub shipped in the installed
-`sismatic` wheel, so new fields are picked up on upgrade. Restore writes only
+Field names are read at runtime from the type stub shipped with the
+compiled driver (the `sismatic-native` package behind `sismatic.direct`),
+so new fields are picked up on upgrade. Restore writes only
 the metadata registers (title, presenter, ...); other keys are ignored, and
 deleting a key leaves that register untouched.
 """
@@ -15,13 +16,13 @@ import json
 import pathlib
 import sys
 
-import sismatic
-from sismatic import Sis
+import sismatic_native
+from sismatic.direct import Sis
 
 
 def names(literal: str) -> list[str]:
     """The strings in `<literal> = Literal[...]` from the installed stub."""
-    stub = pathlib.Path(sismatic.__file__).with_name("__init__.pyi")
+    stub = pathlib.Path(sismatic_native.__file__).with_name("__init__.pyi")
     for node in ast.parse(stub.read_text()).body:
         if isinstance(node, ast.Assign) and node.targets[0].id == literal:
             return [e.value for e in node.value.slice.elts]

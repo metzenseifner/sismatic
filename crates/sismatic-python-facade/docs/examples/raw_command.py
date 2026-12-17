@@ -1,6 +1,6 @@
 # Send one raw SIS command and print the reply for a human to read.
 # Edit HOST/USER/PASSWORD, PAYLOAD and UNTIL, then: python raw_command.py
-from sismatic import Sis
+from sismatic.direct import Sis
 
 PAYLOAD = "\x1bCN\r"  # ESC CN CR: read the unit name. Reboot would be "\x1b1BOOT\r".
 UNTIL = "\r\n"         # stop reading once this appears in the reply

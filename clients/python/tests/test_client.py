@@ -8,8 +8,8 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-import sismatic_sdk as sdk
-from sismatic_sdk import Client
+from sismatic import client as sdk
+from sismatic.client import Client
 
 ACCEPTED = {"batch": None, "writes": [{"id": "w-1", "device": "Hall A", "epoch": 1}]}
 
@@ -173,14 +173,14 @@ def test_unreachable_after_every_try() -> None:
     [("http://h:1", "http://h:1"), ("h:1", "http://h:1"), ("unix:///run/s.sock", "http://localhost")],
 )
 def test_host_spellings(host: str, base: str) -> None:
-    from sismatic_sdk._transport import parse_host
+    from sismatic.client._transport import parse_host
 
     assert parse_host(host)[0] == base
 
 
 @pytest.mark.parametrize("host", ["https://h:1", "unix://relative.sock", "http://h:1/v1", ""])
 def test_host_refusals(host: str) -> None:
-    from sismatic_sdk._transport import parse_host
+    from sismatic.client._transport import parse_host
 
     with pytest.raises(ValueError):
         parse_host(host)

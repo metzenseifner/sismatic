@@ -4,8 +4,9 @@
 //! `dockerd`: every command is a request to the server's HTTP API, over TCP or
 //! a Unix socket, and none of them can reach a recorder any other way. The
 //! crate's kind (`client`) may depend on the client library and the wire
-//! contract only, and the workspace's dependency check keeps it that way. For
-//! driving a recorder directly on a lab bench there is `sislab`.
+//! contract only, and the workspace's dependency check keeps it that way.
+//! `sisctl direct` drives recorders without the server by running the separate
+//! `sisctl-direct` program; see [`direct`].
 //!
 //! Layout: [`inputs`] declares every parameter once, for the command line and
 //! for MCP; [`request`] turns parsed input into a request and runs it;
@@ -13,6 +14,7 @@
 //! keeps named hosts; [`mcp`] serves the same operations as MCP tools.
 
 mod context;
+mod direct;
 mod inputs;
 mod mcp;
 mod output;
@@ -135,6 +137,18 @@ enum Command {
     },
     /// Print a shell completion script.
     Completion { shell: clap_complete::Shell },
+    /// Drive recorders directly over SSH, without the server (runs sisctl-direct).
+    ///
+    /// Everything after `direct` goes to the `sisctl-direct` program unchanged,
+    /// so `sisctl direct --help` is its help. It is looked up beside sisctl,
+    /// then on PATH. It bypasses the server's queue and its checks, so it
+    /// suits a bench with no server, not a fleet.
+    #[command(disable_help_flag = true, disable_version_flag = true)]
+    Direct {
+        /// Arguments for sisctl-direct.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<std::ffi::OsString>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -405,7 +419,10 @@ fn request_of(command: Command) -> Result<Request, ClientError> {
             r
         }
         Command::Config(ConfigCmd::Reload) => Request::ConfigReload,
-        Command::Context(_) | Command::Mcp { .. } | Command::Completion { .. } => {
+        Command::Context(_)
+        | Command::Mcp { .. }
+        | Command::Completion { .. }
+        | Command::Direct { .. } => {
             unreachable!("handled before a request is built")
         }
     };
@@ -507,6 +524,13 @@ fn fail(err: &ClientError) -> ExitCode {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Before clap, so `sisctl direct …` hands its arguments over untouched;
+    // see `direct::split`. The `Direct` variant below is what puts it in
+    // `--help` and in completions.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(args) = direct::split(&Cli::command(), &argv) {
+        return direct::run(args);
+    }
     let Cli {
         globals: cli,
         command,
@@ -518,6 +542,7 @@ async fn main() -> ExitCode {
     });
 
     let command = match command {
+        Command::Direct { args } => return direct::run(args),
         Command::Completion { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "sisctl", &mut std::io::stdout());
             return ExitCode::SUCCESS;
@@ -593,5 +618,50 @@ async fn main() -> ExitCode {
             }
             fail(&e)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(words: &[&str]) -> Vec<std::ffi::OsString> {
+        words.iter().map(std::ffi::OsString::from).collect()
+    }
+
+    /// The pre-parse against sisctl's real options, so a new global option
+    /// with a value cannot make `sisctl --that VALUE direct` misread.
+    #[test]
+    fn direct_is_found_after_sisctls_own_options() {
+        let command = Cli::command();
+        let got = direct::split(
+            &command,
+            &argv(&[
+                "sisctl",
+                "--host",
+                "h",
+                "--context",
+                "c",
+                "-o",
+                "json",
+                "-q",
+                "--request-timeout",
+                "5s",
+                "direct",
+                "-c",
+                "inv.yaml",
+                "ids",
+            ]),
+        );
+        assert_eq!(got, Some(argv(&["-c", "inv.yaml", "ids"])));
+        assert_eq!(direct::split(&command, &argv(&["sisctl", "health"])), None);
+    }
+
+    /// The `Direct` variant exists for `--help` and completions; the real
+    /// work happens before clap. Parsing it still succeeds, so the two agree.
+    #[test]
+    fn clap_accepts_direct_with_any_arguments() {
+        let cli = Cli::try_parse_from(argv(&["sisctl", "direct", "--help", "-x"])).expect("parse");
+        assert!(matches!(cli.command, Command::Direct { .. }));
     }
 }

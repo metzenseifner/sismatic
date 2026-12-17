@@ -5,7 +5,7 @@
 #   SISCTL=target/debug/sisctl SERVER=target/debug/sismatic-server \
 #   FLEET=target/debug/simulated-fleet crates/sisctl/tests/e2e.sh
 #
-# With PYTHON set to an interpreter that can import sismatic_sdk, the Python
+# With PYTHON set to an interpreter that can import sismatic.client, the Python
 # SDK's live tests run against the same server afterwards.
 set -euo pipefail
 
@@ -176,6 +176,25 @@ print(len(names))
 PY
 ) || fail "mcp session"
 pass "mcp --read-only: $mcp_out tools, a call, and a tool error"
+
+# `sisctl direct` hands its arguments to sisctl-direct, found beside sisctl,
+# which dials the simulated recorders itself, over SSH and with no server.
+# The inventory names addresses the server is redirected from, so the direct
+# run gets a copy pointing at the simulator's ports.
+python3 - "$work/inventory.yaml" "$work/direct.yaml" "$dev_base" <<'PY'
+import sys
+src, dst, base = sys.argv[1], sys.argv[2], int(sys.argv[3])
+text = open(src).read()
+for i, host in enumerate(["10.0.150.1", "10.0.150.2"]):
+    text = text.replace(f"host: {host}", f"host: 127.0.0.1\n      port: {base + i}")
+open(dst, "w").write(text)
+PY
+expect 0 direct --config "$work/direct.yaml" query "Hall B" firmware
+[ -n "$out" ] || fail "sisctl direct printed nothing"
+pass "sisctl direct reads a recorder over SSH ($out)"
+expect 0 --host "$unix" -q direct --config "$work/direct.yaml" ids
+[ "$out" = "$(printf 'Hall A\nHall B')" ] || fail "sisctl direct ids: $out"
+pass "sisctl options before direct are not passed on"
 
 if [ -n "${PYTHON:-}" ]; then
   SISMATIC_E2E_HOST="$unix" SISMATIC_E2E_OPS="$work/ops.json" \

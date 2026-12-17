@@ -112,8 +112,9 @@ no manifest has that edge.
 `Cargo.toml` holds no exception. The last one admitted the old command
 line's edge to `sismatic-core`, marked transitional until a client that goes
 through the HTTP API replaced it. That client is [sisctl]{.role-crate}, of
-kind `client`, and the old command line became `sislab`, of kind `facade`,
-whose matrix row allows the edge; so the exception went, and the stale rule
+kind `client`, and the old command line became `sisctl-direct`, of kind
+`facade`, whose matrix row allows the edge (`sisctl direct` runs it as a
+separate program, so `sisctl` gains no edge); so the exception went, and the stale rule
 below is what made it go. The element is flexible: a workspace whose matrix
 covers every edge needs no exception, and the alternative to one is a new
 kind, as here. Use an exception when one edge is deliberate and no other edge
@@ -133,7 +134,7 @@ fields of the edge, and an exception without an edge is stale.
 :::
 
 ::: {.stanza #lst:m4}
-```{.out evidence="M4" tint-crate='«sislab» ->' tint-target='-> «sismatic-store-memory»'}
+```{.out evidence="M4" tint-crate='«sisctl-direct» ->' tint-target='-> «sismatic-store-memory»'}
 ```
 
 ::: caption
@@ -144,7 +145,7 @@ The message of M4.
 ::: think
 Treat an exception as a debt with a due date: the rule for stale exceptions
 fails as soon as its edge goes, so the entry cannot outlive it (M4). That is
-how the old command line's exception ended: once `sislab` was a facade, the
+how the old command line's exception ended: once `sisctl-direct` was a facade, the
 entry named an edge the matrix already allowed, and deleting it was the fix.
 :::
 

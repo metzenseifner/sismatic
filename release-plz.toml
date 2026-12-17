@@ -305,8 +305,8 @@ version_group = "sismatic"
 # sismatic-client and sisctl, the HTTP client library and the command line
 # built on it. Two are renames, and a rename is a new crate as far as
 # release-plz can tell: it looks a member up *by package name* in the worktree
-# it checks out at the last `v*` tag, and no tag yet contains `sislab` (was
-# sismatic-cli) or `sismatic-python-facade` (was sismatic-python-sdk). Released
+# it checks out at the last `v*` tag, and no tag yet contains `sisctl-direct`
+# (was sismatic-cli) or `sismatic-python-facade` (was sismatic-python-sdk). Released
 # under the new names, they would wedge the release PR exactly as
 # sismatic-intent-relay once did.
 #
@@ -326,7 +326,7 @@ release = false
 git_tag_name = "{{ package }}-v{{ version }}"
 
 [[package]]
-name = "sislab"
+name = "sisctl-direct"
 release = false
 git_tag_name = "{{ package }}-v{{ version }}"
 

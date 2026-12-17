@@ -2,17 +2,21 @@
 requires = ["maturin>=1.7,<2.0"]
 build-backend = "maturin"
 
+# The compiled driver behind `sismatic.direct`. Users install `sismatic`, whose
+# dependency on this project carries a platform condition, so this name is
+# never typed: see clients/python/hatch_build.py. It is a project of its own
+# because a wheel is either pure Python or built for one platform, and the
+# `sismatic` wheel must stay pure so it installs everywhere.
 [project]
-name = "sismatic"
+name = "sismatic-native"
 # Single source of truth is Cargo.toml; maturin reads it because of `dynamic`.
 dynamic = ["version"]
-description = "Blocking Python facade for driving Extron SIS devices over SSH"
-# The PyPI long description is the *Python* package's README, not the workspace
-# root one. PyPI serves it as static HTML with no repo behind it, so the SDK
-# README stands alone and uses absolute GitHub URLs for anything it links to.
-readme = "crates/sismatic-python-facade/README.md"
-license = { file = "LICENSE" }
-requires-python = ">=3.9"
+description = "Compiled driver behind sismatic.direct: install `sismatic` instead"
+# PyPI serves this as static HTML with no repo behind it, so it stands alone
+# and uses absolute URLs.
+readme = "README.md"
+license = "ECL-2.0"
+requires-python = ">=3.10"
 classifiers = [
   "Programming Language :: Rust",
   "Programming Language :: Python :: Implementation :: CPython",
@@ -28,17 +32,13 @@ Repository = "https://github.com/metzenseifner/sismatic"
 Documentation = "https://metzenseifner.github.io/sismatic/"
 
 [tool.maturin]
-# The Rust extension lives in a workspace member, not at the repo root. This
-# packaging manifest stays at the root (so it can point `readme`/`license` at
-# repo files) and directs maturin at the crate that produces the module.
-manifest-path = "crates/sismatic-python-facade/Cargo.toml"
 # pyo3 is an *optional* dep, so maturin's auto-detection (which resolves
 # default features) never sees it and would fall back to cffi. Pin the
 # binding kind explicitly.
 bindings = "pyo3"
-# The compiled module is named `sismatic` (the python crate sets `[lib] name`),
+# The compiled module is named `sismatic_native` (the crate sets `[lib] name`),
 # matching the package directory under `python-source`.
-module-name = "sismatic"
+module-name = "sismatic_native"
 # The extension module lives behind the `python` cargo feature (which also
 # turns on `ssh`); without this maturin builds the crate with pyo3 absent.
 features = ["python"]
@@ -46,5 +46,5 @@ features = ["python"]
 # `py.typed` marker and `__init__.pyi` type stub (generated from the Rust
 # instruction catalogs by `cargo run -p sismatic-python-facade --bin gen_stub`).
 # maturin drops the compiled extension into this package as
-# `sismatic/sismatic.abi3.so`.
-python-source = "crates/sismatic-python-facade/python"
+# `sismatic_native/sismatic_native.abi3.so`.
+python-source = "python"

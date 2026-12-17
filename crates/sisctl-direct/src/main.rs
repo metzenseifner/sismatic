@@ -1,9 +1,12 @@
-//! `sislab`: the lab command line over [`sismatic_core`].
+//! `sisctl-direct`: the command line that drives recorders directly, over
+//! [`sismatic_core`]. Usually run as `sisctl direct …`, which hands its
+//! arguments to this binary.
 //!
-//! It dials devices directly, so it bypasses sismatic-server, its store and the
-//! intent relay on purpose. That is what a lab bench wants and what a fleet must
-//! not do: production use goes through `sisctl`, which reaches devices only
-//! through the server's HTTP API.
+//! It dials devices itself, so it bypasses sismatic-server, its store and the
+//! intent relay on purpose. That suits a bench with no server and is what a
+//! fleet must not do: fleet use goes through `sisctl`, which reaches devices
+//! only through the server's HTTP API. The two are separate binaries so that
+//! `sisctl` never links the device code.
 //!
 //! Loads a device pool from an `inventory.toml` and runs one instruction against a
 //! named device, printing the decoded value. This is a thin adapter: all the
@@ -27,9 +30,10 @@ use sismatic_core::protocol::instructions::register::Register;
 
 #[derive(Parser)]
 #[command(
-    name = "sislab",
+    name = "sisctl direct",
+    bin_name = "sisctl direct",
     version,
-    about = "Drive Extron SIS devices directly over SSH (lab use; sisctl goes through sismatic-server)"
+    about = "Drive Extron SIS devices directly over SSH, without sismatic-server (plain sisctl goes through the server)"
 )]
 struct Cli {
     /// Path to the inventory.toml describing the device pool.
