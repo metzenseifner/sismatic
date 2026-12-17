@@ -89,7 +89,7 @@ class Transport:
         self._client = httpx.Client(
             base_url=base,
             timeout=timeout,
-            headers={"User-Agent": f"sismatic-sdk/{__version__}", **(headers or {})},
+            headers={"User-Agent": f"sismatic/{__version__}", **(headers or {})},
             auth=auth,
             transport=transport,
         )

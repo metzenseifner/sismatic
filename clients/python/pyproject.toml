@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sismatic"
+# Both from hatch_build.py: the version is the workspace's, read from
+# Cargo.toml, so this package is released in lockstep with sismatic-server; the
+# dependencies are httpx, pydantic and, where it is built, sismatic-native at
+# exactly that version.
+dynamic = ["version", "dependencies"]
+description = "Drive Extron SIS recorders: through sismatic-server's HTTP API, or directly over SSH"
+readme = "README.md"
+license = "ECL-2.0"
+requires-python = ">=3.10"
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/metzenseifner/sismatic"
+Repository = "https://github.com/metzenseifner/sismatic"
+Documentation = "https://metzenseifner.github.io/sismatic/"
+
+[tool.hatch.metadata.hooks.custom]
+# hatch_build.py, next to this file.
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sismatic"]
+
+[tool.hatch.build.targets.sdist]
+# The package, its build hook and its own tests and examples. A source archive
+# has no ../../Cargo.toml, so a wheel built from one takes its version from the
+# archive's PKG-INFO (see hatch_build.py).
+include = ["src/sismatic", "hatch_build.py", "README.md", "tests", "examples"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "live: needs a running sismatic-server (set by the flake's clients-e2e check)",
+]
+addopts = "-m 'not live'"
+
+[tool.mypy]
+strict = true
+# The examples are type-checked with the package, so a change to the client
+# that breaks one fails the build. They are not shipped in the wheel.
+files = ["src/sismatic", "examples"]
+# The compiled driver is read from its type stub, so `sismatic.direct` is
+# checked against the real signatures without building it.
+mypy_path = "src:../../crates/sismatic-python-facade/python"

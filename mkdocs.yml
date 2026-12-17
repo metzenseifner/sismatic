@@ -1,5 +1,5 @@
 site_name: sismatic
-site_description: Drive Extron SIS recorders through sismatic-server, or directly on a lab bench
+site_description: Drive Extron SIS recorders through sismatic-server, or directly without one
 site_url: https://metzenseifner.github.io/sismatic/
 repo_url: https://github.com/metzenseifner/sismatic
 repo_name: metzenseifner/sismatic
@@ -21,14 +21,15 @@ plugins:
   - mkdocstrings:
       handlers:
         python:
-          # griffe loads the `sismatic` package from the SDK crate's Python
-          # layer. There is no Python source for the compiled module — only the
-          # `__init__.pyi` stub — so griffe reads the stub statically and renders
-          # the API from it. No wheel build required to generate docs.
+          # griffe loads the compiled driver, `sismatic_native`, from the facade
+          # crate's Python layer. There is no Python source for the compiled
+          # module, only the `__init__.pyi` stub, so griffe reads the stub
+          # statically and renders the API from it. No wheel build required to
+          # generate docs.
           #
-          # The HTTP client, sismatic-sdk, is plain Python and is read from its
-          # sources the same way.
-          paths: [crates/sismatic-python-facade/python, clients/python-sdk/src]
+          # The HTTP client, `sismatic.client`, is plain Python and is read from
+          # its sources the same way.
+          paths: [crates/sismatic-python-facade/python, clients/python/src]
           options:
             show_source: false
             show_root_heading: true

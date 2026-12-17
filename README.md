@@ -57,8 +57,8 @@ $ curl localhost:8080/v1/reads/devices/atrium-101/fields/RUNNING_STATE
 - [Clients](#clients)
   - [sisctl](#sisctl)
   - [sisctl mcp](#sisctl-mcp)
-  - [Python: sismatic-sdk](#python-sismatic-sdk)
-- [Lab use without a server](#lab-use-without-a-server)
+  - [Python: sismatic.client](#python-sismaticclient)
+- [Direct use without a server](#direct-use-without-a-server)
 - [Architecture](#architecture)
 - [Development](#development)
   - [The simulated device](#the-simulated-device)
@@ -217,7 +217,8 @@ Then open <http://localhost:8080/api> for the full interactive API reference.
 #### Prebuilt binaries
 
 Every tagged release attaches a prebuilt `sismatic-server` for four targets, each
-with a `.sha256` beside it:
+with a `.sha256` beside it. The tarball also holds the command lines: `sisctl`,
+and `sisctl-direct`, which `sisctl direct` runs.
 
 | Target                       | Runs on                              |
 | ---------------------------- | ------------------------------------ |
@@ -407,7 +408,10 @@ $ cargo build --release -p sismatic-server
 $ pip install sismatic
 ```
 
-An `abi3` wheel covering CPython 3.9+ — see [Other ways to drive it](#other-ways-to-drive-it).
+Python 3.10+. One package with two halves: `sismatic.client`, pure Python, goes
+through the server ([Clients](#python-sismaticclient)), and `sismatic.direct`, a
+compiled driver installed where it is built, goes straight to the recorders
+([Direct use without a server](#python-sismaticdirect)).
 
 ## Configuration
 
@@ -1208,7 +1212,7 @@ way `docker` talks to `dockerd`, so everything the server guarantees applies to
 every call: one owner per device, group commands that start together, and
 refusals while a recording is in progress. None of them can reach a recorder any
 other way; the workspace's dependency check enforces that for the Rust crates,
-and the SDK's own check for the Python one.
+and the Python package's own checks for `sismatic.client`.
 
 ### sisctl
 
@@ -1224,7 +1228,7 @@ $ sisctl reboot atrium-101 --yes
 ```
 
 - **Which server.** `--host`, else `SISMATIC_HOST`, else a named context
-  (`sisctl context create lab --server unix:///run/sismatic/sismatic.sock --use`),
+  (`sisctl context create staging --server unix:///run/sismatic/sismatic.sock --use`),
   else `http://127.0.0.1:8080`. `http://HOST:PORT` reaches a server on another
   machine; `unix:///PATH` reaches one on this machine through its
   [`http.socket`](#http).
@@ -1244,7 +1248,9 @@ $ sisctl reboot atrium-101 --yes
 - `reboot`, `device rm`, `group rm`, `inventory reset` and `config patch` ask
   first, and need `--yes` when stdin is not a terminal.
 
-`nix run .#sisctl -- --help`, or `nix build .#sisctl`.
+`nix run .#sisctl -- --help`, or `nix build .#sisctl`. `sisctl direct` is the
+one command that does not go through the server; see
+[Direct use without a server](#direct-use-without-a-server).
 
 ### sisctl mcp
 
@@ -1262,14 +1268,14 @@ are hidden unless allowed by class: `--allow reboot,inventory,config`.
 `--read-only` exposes reads only. A tool error carries the server's code,
 rejection and the exit code the command would have returned.
 
-### Python: sismatic-sdk
+### Python: sismatic.client
 
 ```console
-$ pip install sismatic-sdk
+$ pip install sismatic
 ```
 
 ```py
-from sismatic_sdk import Client
+from sismatic import Client
 
 with Client("unix:///run/sismatic/sismatic.sock") as c:
     print(c.device("atrium-101").field("firmware"))
@@ -1278,37 +1284,42 @@ with Client("unix:///run/sismatic/sismatic.sock") as c:
 
 Pure Python (3.10+, `httpx` and `pydantic`), with models generated from the
 server's OpenAPI document and field names as `Literal` types generated from its
-catalogs, so a misspelled field is a type error. See its
-[README](./clients/python-sdk/README.md).
+catalogs, so a misspelled field is a type error. It is half of the one
+`sismatic` package; the other half is `sismatic.direct`, below, and importing
+the client never loads it. See the package's
+[README](./clients/python/README.md).
 
-## Lab use without a server
+## Direct use without a server
 
-For a lab bench, two front-ends drive recorders directly over SSH, with no
-server, store or relay in between. They read the **same inventory** described
-above, and they bypass every guarantee the server gives, which is the point on a
-bench and the reason not to use them on a fleet.
+Two front-ends drive recorders directly over SSH, with no server, store or relay
+in between. They read the **same inventory** described above, and they bypass
+every guarantee the server gives, which suits a bench with no server and is the
+reason not to use them on a fleet.
 
-### sislab
+### sisctl direct
 
 ```console
-$ sislab --config inventory.yaml ids
-$ sislab --config inventory.yaml groups
-$ sislab --config inventory.yaml query atrium-101 firmware
-$ sislab --config inventory.yaml command room-5 start
-$ sislab --config inventory.yaml register atrium-101 title "Week 4 — Lecture"
+$ sisctl direct --config inventory.yaml ids
+$ sisctl direct --config inventory.yaml groups
+$ sisctl direct --config inventory.yaml query atrium-101 firmware
+$ sisctl direct --config inventory.yaml command room-5 start
+$ sisctl direct --config inventory.yaml register atrium-101 title "Week 4 — Lecture"
 ```
 
-`nix run .#sislab -- --help`. It is the command line that used to be called
-`sismatic`; `sisctl` is the one that goes through the server.
+`sisctl direct` hands everything after `direct` to a separate program,
+`sisctl-direct`, which it looks for beside `sisctl`, then on `PATH`; both ship
+in the release tarball and in `nix run .#sisctl`. `sisctl` itself never links
+the device code, which is what keeps every other `sisctl` command, and
+`sisctl mcp`, behind the server. `sisctl mcp` does not offer `direct`.
 
-### Python: sismatic
+### Python: sismatic.direct
 
 ```console
 $ pip install sismatic
 ```
 
 ```py
-from sismatic import Sis
+from sismatic.direct import Sis
 
 with Sis.from_file("inventory.yaml") as sis:
     sis.register("atrium-101", "title", "Week 4 — Lecture")
@@ -1316,20 +1327,23 @@ with Sis.from_file("inventory.yaml") as sis:
 # every SSH connection is closed on exit
 ```
 
-`Sis.from_file` picks the deserializer from the extension; `Sis.from_config(mapping)`
-takes an already-parsed `dict` shaped the same way, so you can source configuration
-from INI, XML, a database row, or the environment with any parser that produces a
-dictionary. The wheel ships a PEP 561 `py.typed` marker and a type stub, so editors
-and `mypy` see full signatures including the accepted instruction names.
+The driver is compiled Rust, in the `sismatic-native` package, which
+`pip install sismatic` adds on Linux (x86_64 or aarch64, glibc or musl) and on
+macOS with Apple silicon. Elsewhere `sismatic.client` installs alone, and
+`import sismatic.direct` says the driver has no build there; nothing is ever
+compiled at install time. `Sis.from_file` picks the deserializer from the
+extension; `Sis.from_config(mapping)` takes an already-parsed mapping shaped the
+same way. A type stub ships with the driver, so editors and `mypy` see full
+signatures including the accepted instruction names.
 
 Full API docs: <https://metzenseifner.github.io/sismatic/> ·
-[README](./crates/sismatic-python-facade/README.md)
+[README](./clients/python/README.md)
 
 ## Architecture
 
 The load-bearing rule is that **neither the request side nor any client has a compile
-path to `sismatic-core`**; only the two lab facades, `sislab` and `sismatic`, do, on
-purpose.
+path to `sismatic-core`**; only the two direct facades, `sisctl-direct` and the
+driver behind `sismatic.direct`, do, on purpose.
 The two halves of the system meet across a storage port, and only the composition root
 knows the read and write traits are one object.
 
@@ -1344,10 +1358,10 @@ knows the read and write traits are one object.
 | [`sismatic-sync`](./crates/sismatic-sync)                         | The poll loops, and the only place the device model and the wire contract meet. |
 | [`sismatic-intent-relay`](./crates/sismatic-intent-relay)         | Drains queued write intents from the outbox to devices.                  |
 | [`sismatic-client`](./crates/sismatic-client)                     | The HTTP client library: TCP or Unix socket, typed errors, idempotent writes, the operation table. Depends on the wire contract only. |
-| [`sisctl`](./crates/sisctl)                                       | The command line of the server, and its MCP mode. Built on `sismatic-client`. |
-| [`sismatic-sdk`](./clients/python-sdk/README.md)                  | The Python client of the HTTP API; pure Python, outside Cargo.            |
-| [`sislab`](./crates/sislab)                                       | The lab command line: dials devices directly, no server.                 |
-| [`sismatic-python-facade`](./crates/sismatic-python-facade/README.md) | The lab Python package `sismatic`: blocking, direct, an `abi3` wheel.   |
+| [`sisctl`](./crates/sisctl)                                       | The command line of the server, and its MCP mode. Built on `sismatic-client`. `sisctl direct` runs `sisctl-direct`. |
+| [`sisctl-direct`](./crates/sisctl-direct)                         | The command line behind `sisctl direct`: dials devices directly, no server. |
+| [`sismatic` (Python)](./clients/python/README.md)                 | The Python package: `sismatic.client` (pure Python, through the server) and `sismatic.direct`. Outside Cargo. |
+| [`sismatic-python-facade`](./crates/sismatic-python-facade/README.md) | The compiled driver behind `sismatic.direct`, published as `sismatic-native`: blocking, an `abi3` wheel. |
 
 ## Development
 
@@ -1360,7 +1374,8 @@ $ nix flake check                      # every check; must pass
 $ nix flake check --all-systems
 $ nix build .#checks.<system>.<name>   # one check
 $ nix build .#server-release           # the publishable server tarball
-$ nix run   .#build-wheel              # the portable wheel
+$ nix run   .#build-wheel              # the portable sismatic-native wheels
+$ nix build .#python-wheel             # the pure sismatic wheel
 $ nix run   .#docs -- serve            # the API doc site
 ```
 

@@ -11,8 +11,8 @@ import os
 
 import pytest
 
-import sismatic_sdk as sdk
-from sismatic_sdk import Client
+from sismatic import client as sdk
+from sismatic.client import Client
 
 pytestmark = pytest.mark.live
 

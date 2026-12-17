@@ -9,7 +9,7 @@ from types import ModuleType
 
 import httpx
 
-from sismatic_sdk import Client
+from sismatic.client import Client
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 

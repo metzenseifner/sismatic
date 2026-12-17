@@ -12,9 +12,9 @@ deny = [
     "sismatic-intent-relay",
     "sismatic-translate",
     "sismatic-server",
-    "sismatic-cli",
-    "sismatic-python-sdk",
-  ], reason = "only the device side, the root and the two front-ends dial devices" },
+    "sisctl-direct",
+    "sismatic-python-facade",
+  ], reason = "only the device side, the root and the two direct facades dial devices" },
   { crate = "sismatic-translate", wrappers = [
     "sismatic-sync",
     "sismatic-intent-relay",

@@ -363,6 +363,19 @@ mod tests {
             .collect()
     }
 
+    /// `sisctl direct` reaches recorders without the server, so no MCP
+    /// exposure may offer it, whatever is allowed. It is absent by
+    /// construction (it is not an HTTP operation); this keeps it so.
+    #[test]
+    fn no_tool_reaches_a_recorder_directly() {
+        let everything = names(&exposure(false, &["reboot", "inventory", "config"]));
+        assert!(!everything.is_empty());
+        assert!(
+            everything.iter().all(|n| !n.contains("direct")),
+            "{everything:?}"
+        );
+    }
+
     #[test]
     fn destructive_tools_need_their_class_named() {
         let default = names(&exposure(false, &[]));

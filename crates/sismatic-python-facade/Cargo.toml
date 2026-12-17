@@ -6,10 +6,10 @@ edition.workspace = true
 license.workspace = true
 
 [lib]
-# The maturin/pyo3 module must be named `sismatic` (it becomes
-# `sismatic/sismatic.abi3.so`), so pin the lib name independently of the
-# `sismatic-python` package name.
-name = "sismatic"
+# The maturin/pyo3 module must be named `sismatic_native` (it becomes
+# `sismatic_native/sismatic_native.abi3.so`, re-exported as `sismatic.direct`),
+# so pin the lib name independently of the crate name.
+name = "sismatic_native"
 # `cdylib` for the Python extension module, `rlib` so `gen_stub` and the stub
 # freshness test can link the crate as a normal Rust library.
 crate-type = ["cdylib", "rlib"]

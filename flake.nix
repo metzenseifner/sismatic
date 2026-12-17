@@ -214,23 +214,16 @@
           };
 
           # `sisctl`, the command line that talks to a running sismatic-server
-          # over HTTP (TCP or a Unix socket), and its `sisctl mcp` mode.
+          # over HTTP (TCP or a Unix socket), and its `sisctl mcp` mode, with
+          # `sisctl-direct` beside it in the same bin/: `sisctl direct` looks
+          # there first, so `nix run .#sisctl -- direct …` works. Two crates,
+          # because `sisctl` must not link the device code `sisctl-direct` is.
           sisctl = craneLib.buildPackage (
             individualCrateArgs
             // {
               pname = "sisctl";
-              cargoExtraArgs = "-p sisctl";
+              cargoExtraArgs = "-p sisctl -p sisctl-direct";
               meta.mainProgram = "sisctl";
-            }
-          );
-
-          # `sislab`, the lab command line that dials devices directly over SSH.
-          sislab = craneLib.buildPackage (
-            individualCrateArgs
-            // {
-              pname = "sislab";
-              cargoExtraArgs = "-p sislab";
-              meta.mainProgram = "sislab";
             }
           );
 
@@ -289,9 +282,9 @@
 
               muslArgs = commonArgs // {
                 pname = "sismatic-server-static";
-                # The server and its command line, in one build: they ship in
-                # one tarball, and one dependency layer serves both.
-                cargoExtraArgs = "-p sismatic-server -p sisctl";
+                # The server and its command lines, in one build: they ship in
+                # one tarball, and one dependency layer serves all three.
+                cargoExtraArgs = "-p sismatic-server -p sisctl -p sisctl-direct";
 
                 CARGO_BUILD_TARGET = releaseTarget;
                 CARGO_BUILD_RUSTFLAGS = "-C target-feature=+crt-static";
@@ -318,7 +311,7 @@
             );
 
           # macOS: repoint nixpkgs' libiconv to the system copy, then re-sign ad hoc
-          # (arm64 refuses to exec a modified, unsigned Mach-O). Both binaries
+          # (arm64 refuses to exec a modified, unsigned Mach-O). All three binaries
           # of the release, each the same way.
           serverPortableDarwin =
             pkgs.runCommand "sismatic-server-portable-${version}"
@@ -331,9 +324,9 @@
               }
               ''
                 mkdir -p $out/bin
-                cp ${server}/bin/sismatic-server ${sisctl}/bin/sisctl $out/bin/
+                cp ${server}/bin/sismatic-server ${sisctl}/bin/sisctl ${sisctl}/bin/sisctl-direct $out/bin/
 
-                for bin in $out/bin/sismatic-server $out/bin/sisctl; do
+                for bin in $out/bin/sismatic-server $out/bin/sisctl $out/bin/sisctl-direct; do
                   chmod u+w "$bin"
 
                   # `otool -L` line 1 is the binary's own path; skip it.
@@ -361,7 +354,8 @@
           serverRelease = pkgs.runCommand "sismatic-server-release-${version}-${releaseTarget}" { } ''
             name="sismatic-server-${version}-${releaseTarget}"
             mkdir -p "$name" "$out"
-            cp ${serverPortable}/bin/sismatic-server ${serverPortable}/bin/sisctl "$name/"
+            cp ${serverPortable}/bin/sismatic-server ${serverPortable}/bin/sisctl \
+              ${serverPortable}/bin/sisctl-direct "$name/"
             cp ${./LICENSE} "$name/LICENSE"
             cp ${./README.md} "$name/README.md"
             chmod -R u+w "$name"
@@ -1096,13 +1090,16 @@
                 touch "$out"
               '';
 
-          # Wheel source: cargo sources, python/, pyproject.toml, README.md, LICENSE.
+          # sismatic-native's wheel source: cargo sources, python/, the JSON
+          # Schemas sismatic-core compiles in (include_str!), pyproject.toml,
+          # README.md, LICENSE.
           pythonSrc = lib.cleanSourceWith {
             src = ./.;
             filter =
               path: type:
               (craneLib.filterCargoSources path type)
               || (lib.hasInfix "/python/" path)
+              || (lib.hasInfix "/schemas/" path)
               || (
                 let
                   base = baseNameOf path;
@@ -1111,10 +1108,10 @@
               );
           };
 
-          # Hermetic wheel (nixpkgs Python and glibc): reproducible, not portable.
-          # Use the `build-wheel` app for a distributable one.
+          # Hermetic sismatic-native wheel (nixpkgs Python and libc): reproducible,
+          # not portable. Use the `build-wheel` app for distributable ones.
           wheel = pkgs.stdenv.mkDerivation {
-            pname = "sismatic-wheel";
+            pname = "sismatic-native-wheel";
             inherit version;
             src = pythonSrc;
 
@@ -1140,7 +1137,7 @@
             buildPhase = ''
               runHook preBuild
               maturin build --offline --release --out dist \
-                --features python \
+                --manifest-path crates/sismatic-python-facade/Cargo.toml \
                 --interpreter ${pkgs.python3}/bin/python3
               runHook postBuild
             '';
@@ -1153,30 +1150,46 @@
             '';
           };
 
-          # `nix run .#build-wheel [-- <maturin args>]`: distributable wheel in
-          # ./dist, built against the host Python (impure, hence an app). Linux links
-          # via `zig cc` for manylinux_2_28; macOS builds natively.
-          build-wheel = pkgs.writeShellApplication {
-            name = "sismatic-build-wheel";
-            runtimeInputs = [
-              (rustToolchain pkgs)
-              pkgs.maturin
-              pkgs.python3
-              pkgs.cmake
-              pkgs.perl
-            ]
-            ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.zig ];
-            text =
-              if pkgs.stdenv.isLinux then
-                ''
-                  exec maturin build --release --features python --out dist \
-                    --zig --compatibility manylinux_2_28 "$@"
-                ''
-              else
-                ''
-                  exec maturin build --release --features python --out dist "$@"
-                '';
-          };
+          # `nix run .#build-wheel [-- <maturin args>]`: distributable
+          # sismatic-native wheels in ./dist, built against the host Python
+          # (impure, hence an app), from the repository root. Linux links via
+          # `zig cc` and builds two: manylinux_2_28 for glibc and musllinux_1_2
+          # for musl (Alpine), because the install condition on `sismatic`
+          # cannot tell the two apart, so both must exist. macOS builds natively.
+          build-wheel =
+            let
+              muslTarget = "${pkgs.stdenv.hostPlatform.parsed.cpu.name}-unknown-linux-musl";
+              toolchain =
+                if pkgs.stdenv.isLinux then
+                  (rustToolchain pkgs).override { targets = [ muslTarget ]; }
+                else
+                  rustToolchain pkgs;
+            in
+            pkgs.writeShellApplication {
+              name = "sismatic-build-wheel";
+              runtimeInputs = [
+                toolchain
+                pkgs.maturin
+                pkgs.python3
+                pkgs.cmake
+                pkgs.perl
+              ]
+              ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.zig ];
+              text =
+                if pkgs.stdenv.isLinux then
+                  ''
+                    manifest=crates/sismatic-python-facade/Cargo.toml
+                    maturin build --release --manifest-path "$manifest" --out dist \
+                      --zig --compatibility manylinux_2_28 "$@"
+                    maturin build --release --manifest-path "$manifest" --out dist \
+                      --zig --target ${muslTarget} --compatibility musllinux_1_2 "$@"
+                  ''
+                else
+                  ''
+                    exec maturin build --release \
+                      --manifest-path crates/sismatic-python-facade/Cargo.toml --out dist "$@"
+                  '';
+            };
 
           # `nix run .#update-inventory-schema`: regenerate the current layout's
           # crates/sismatic-core/schemas/inventory.v<N>.schema.json from the
@@ -1237,42 +1250,54 @@
 
           # `nix run .#build-sdist` — the source distribution for the release.
           #------------------------------------------------------------------#
-          #               sismatic-sdk, the Python HTTP client                #
+          #      sismatic, the Python package: sismatic.client (HTTP) and     #
+          #      sismatic.direct (the compiled driver, sismatic-native)       #
           #------------------------------------------------------------------#
-          # Pure Python: no cargo build is involved, and the only tie to the
-          # workspace is the server binary its two generated modules are made
-          # from, and the root Cargo.toml its version is read from.
-          pythonSdkSrc = lib.fileset.toSource {
+          # Pure Python: no cargo build is involved, and the only ties to the
+          # workspace are the server binary its two generated modules are made
+          # from, the root Cargo.toml its version is read from, and the driver's
+          # type stub, which mypy reads for `sismatic.direct`.
+          pythonPackageSrc = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
               ./Cargo.toml
-              ./clients/python-sdk/pyproject.toml
-              ./clients/python-sdk/README.md
-              ./clients/python-sdk/generate.py
-              ./clients/python-sdk/examples
-              ./clients/python-sdk/src
-              ./clients/python-sdk/tests
+              ./clients/python/pyproject.toml
+              ./clients/python/hatch_build.py
+              ./clients/python/README.md
+              ./clients/python/generate.py
+              ./clients/python/examples
+              ./clients/python/src
+              ./clients/python/tests
+              ./crates/sismatic-python-facade/python
             ];
           };
 
-          # The SDK, installed, with its unit tests and `mypy --strict` as the
-          # build's own checks. `.dist` holds the universal wheel.
-          sismaticSdk = pkgs.python3Packages.buildPythonPackage {
-            pname = "sismatic-sdk";
+          # The package, installed without the driver, with its unit tests and
+          # `mypy --strict` as the build's own checks. `.dist` holds the
+          # universal wheel. The wheel requires sismatic-native on the platforms
+          # it is built for, which this derivation does not provide: the runtime
+          # dependency check is off here, and `python-install` below installs
+          # the two together the way pip does.
+          sismaticPython = pkgs.python3Packages.buildPythonPackage {
+            pname = "sismatic";
             inherit version;
             pyproject = true;
-            src = pythonSdkSrc;
-            sourceRoot = "source/clients/python-sdk";
+            src = pythonPackageSrc;
+            sourceRoot = "source/clients/python";
             build-system = [ pkgs.python3Packages.hatchling ];
             dependencies = [
               pkgs.python3Packages.httpx
               pkgs.python3Packages.pydantic
             ];
+            dontCheckRuntimeDeps = true;
             nativeCheckInputs = [
               pkgs.python3Packages.pytestCheckHook
               pkgs.python3Packages.mypy
             ];
-            pythonImportsCheck = [ "sismatic_sdk" ];
+            pythonImportsCheck = [
+              "sismatic"
+              "sismatic.client"
+            ];
             # Strict typing is part of what the package promises (it ships
             # `py.typed`), so a type error fails the build like a test does.
             postCheck = ''
@@ -1281,10 +1306,10 @@
           };
 
           # Fails when `_models.py` or `_fields.py` no longer match what this
-          # server would generate. Both are committed, so a reader of the SDK
-          # sees the types; this keeps them honest.
-          pythonSdkGenerated =
-            pkgs.runCommand "sismatic-python-sdk-generated"
+          # server would generate. Both are committed, so a reader of the
+          # package sees the types; this keeps them honest.
+          pythonModelsGenerated =
+            pkgs.runCommand "sismatic-python-models-generated"
               {
                 nativeBuildInputs = [
                   pkgs.python3
@@ -1292,10 +1317,105 @@
                 ];
               }
               ''
-                cp -r ${pythonSdkSrc}/clients/python-sdk sdk
-                chmod -R u+w sdk
-                python3 sdk/generate.py --server ${lib.getExe server} \
-                  --package sdk/src/sismatic_sdk --check
+                cp -r ${pythonPackageSrc}/clients/python pkg
+                chmod -R u+w pkg
+                python3 pkg/generate.py --server ${lib.getExe server} \
+                  --package pkg/src/sismatic/client --check
+                touch $out
+              '';
+
+          # `nix build .#python-sdist` -> result/sismatic-<version>.tar.gz: the
+          # pure package's source archive, which records its version in PKG-INFO
+          # because it carries no Cargo.toml (see hatch_build.py).
+          pythonSdist =
+            pkgs.runCommand "sismatic-python-sdist-${version}"
+              {
+                nativeBuildInputs = [
+                  (pkgs.python3.withPackages (ps: [
+                    ps.build
+                    ps.hatchling
+                  ]))
+                ];
+              }
+              ''
+                cp -r ${pythonPackageSrc} src && chmod -R u+w src
+                python3 -m build --sdist --no-isolation --outdir $out src/clients/python
+              '';
+
+          # The two wheels installed the way a user gets them: pip resolves
+          # `sismatic`, and its dependency on sismatic-native, from a directory
+          # holding only those two (httpx and pydantic come from the
+          # interpreter, since the sandbox has no index). Then, on a platform
+          # the driver is built for, `sismatic.direct` works and carries the
+          # same version; elsewhere pip must have left it out and the import
+          # must say why. Either way the client must not load it.
+          pythonInstall =
+            pkgs.runCommand "sismatic-python-install"
+              {
+                nativeBuildInputs = [
+                  (pkgs.python3.withPackages (ps: [
+                    ps.httpx
+                    ps.pydantic
+                  ]))
+                ];
+              }
+              ''
+                export HOME=$TMPDIR
+                mkdir wheels
+                cp ${wheel}/*.whl ${sismaticPython.dist}/*.whl wheels/
+                python3 -m venv --system-site-packages venv
+                venv/bin/python -m pip install --quiet --no-index --find-links wheels sismatic
+                venv/bin/python - <<'PY'
+                import importlib.metadata as md
+                import platform
+                import subprocess
+                import sys
+
+                import sismatic
+                from sismatic import _platforms
+
+                code = "import sys, sismatic, sismatic.client; print('sismatic_native' in sys.modules)"
+                loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+                assert loaded.stdout.strip() == "False", "the client loaded the driver"
+
+                if _platforms.supported(sys.platform, platform.machine(), platform.python_implementation()):
+                    from sismatic.direct import Sis
+                    assert md.version("sismatic-native") == md.version("sismatic") == sismatic.__version__
+                    print("sismatic.direct works:", Sis)
+                else:
+                    try:
+                        import sismatic.direct
+                    except ImportError as e:
+                        print("sismatic.direct refused, as it should be here:", e)
+                    else:
+                        raise SystemExit("sismatic.direct imported on a platform with no build")
+                PY
+                touch $out
+              '';
+
+          # The platforms the driver is built for are listed once, in
+          # sismatic/_platforms.py, which writes the install condition. CI's
+          # wheel matrix must build exactly those, or pip would look for a
+          # wheel that does not exist (and try to compile one) or skip one
+          # that does.
+          pythonPlatforms =
+            pkgs.runCommand "sismatic-python-platforms"
+              {
+                nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pyyaml ])) ];
+              }
+              ''
+                python3 - ${./clients/python/src/sismatic/_platforms.py} ${./.github/workflows/pipeline.yml} <<'PY'
+                import runpy, sys, yaml
+                listed = set(runpy.run_path(sys.argv[1])["PLATFORMS"])
+                jobs = yaml.safe_load(open(sys.argv[2]))["jobs"]
+                built = {(e["system"], e["machine"]) for e in jobs["wheels"]["strategy"]["matrix"]["include"]}
+                if listed != built:
+                    sys.exit(
+                        "error: clients/python/src/sismatic/_platforms.py lists "
+                        f"{sorted(listed)}, but the wheels job in pipeline.yml builds {sorted(built)}"
+                    )
+                print("platforms agree:", sorted(listed))
+                PY
                 touch $out
               '';
 
@@ -1317,7 +1437,7 @@
                 nativeBuildInputs = [
                   pkgs.bash
                   (pkgs.python3.withPackages (ps: [
-                    sismaticSdk
+                    sismaticPython
                     ps.pytest
                   ]))
                 ];
@@ -1327,21 +1447,21 @@
               }
               ''
                 export HOME=$TMPDIR
-                cp -r ${pythonSdkSrc}/clients/python-sdk $TMPDIR/sdk
-                chmod -R u+w $TMPDIR/sdk
+                cp -r ${pythonPackageSrc}/clients/python $TMPDIR/pkg
+                chmod -R u+w $TMPDIR/pkg
                 SISCTL=${lib.getExe sisctl} \
                 SERVER=${lib.getExe server} \
                 FLEET=${lib.getExe simulator} \
                 PYTHON=python3 \
-                SDK_TESTS=$TMPDIR/sdk/tests \
+                SDK_TESTS=$TMPDIR/pkg/tests \
                   bash ${clientsE2eSrc}/crates/sisctl/tests/e2e.sh
                 touch $out
               '';
 
-          # `nix run .#update-python-sdk`: regenerate the SDK's two generated
-          # modules from this flake's server, in the working tree.
-          update-python-sdk = pkgs.writeShellApplication {
-            name = "sismatic-update-python-sdk";
+          # `nix run .#update-python-models`: regenerate sismatic.client's two
+          # generated modules from this flake's server, in the working tree.
+          update-python-models = pkgs.writeShellApplication {
+            name = "sismatic-update-python-models";
             runtimeInputs = [
               pkgs.python3
               pkgs.python3Packages.datamodel-code-generator
@@ -1349,17 +1469,22 @@
             ];
             text = ''
               root=$(git rev-parse --show-toplevel)
-              python3 "$root/clients/python-sdk/generate.py" \
+              python3 "$root/clients/python/generate.py" \
                 --server ${lib.getExe server} \
-                --package "$root/clients/python-sdk/src/sismatic_sdk"
+                --package "$root/clients/python/src/sismatic/client"
             '';
           };
 
+          # `nix run .#build-sdist`: sismatic-native's source archive, in ./dist.
+          # It matters only where no wheel fits a covered platform (glibc older
+          # than 2.28), and builds there with a Rust toolchain. The pure
+          # `sismatic` package's archive is `.#python-sdist`.
           build-sdist = pkgs.writeShellApplication {
             name = "sismatic-build-sdist";
             runtimeInputs = [ pkgs.maturin ];
             text = ''
-              exec maturin sdist --out dist "$@"
+              exec maturin sdist --manifest-path crates/sismatic-python-facade/Cargo.toml \
+                --out dist "$@"
             '';
           };
 
@@ -1392,7 +1517,7 @@
                     ./docs/fleet_overview.png
                     ./docs/kit/site
                     ./crates/sismatic-python-facade/python
-                    ./clients/python-sdk/src
+                    ./clients/python/src
                   ];
                 };
               }
@@ -1537,12 +1662,16 @@
             docs-site = docsSiteCheck;
             # Building is the check. Not `serverRelease`: it needs the musl
             # toolchain, and CI's release matrix builds it.
-            inherit sisctl sislab server simulator;
+            inherit sisctl server simulator;
 
-            # The Python SDK: unit tests and mypy (the build), generated modules
-            # current, and every client against a live server and simulated fleet.
-            python-sdk = sismaticSdk;
-            python-sdk-generated = pythonSdkGenerated;
+            # The Python package: unit tests and mypy (the build), generated
+            # modules current, the two wheels installed together, the platform
+            # list against CI's wheel matrix, and every client against a live
+            # server and simulated fleet.
+            python-package = sismaticPython;
+            python-models-generated = pythonModelsGenerated;
+            python-install = pythonInstall;
+            python-platforms = pythonPlatforms;
             clients-e2e = clientsE2e;
 
             # Fails on frontend type errors.
@@ -2054,12 +2183,15 @@
 
           packages = {
             default = sisctl;
-            # `nix build .#sisctl` / `.#sislab` / `.#server` -> the binaries.
-            inherit sisctl sislab server simulator;
-            # `nix build .#python-sdk-wheel` -> result-dist/sismatic_sdk-*-py3-none-any.whl
+            # `nix build .#sisctl` (sisctl and sisctl-direct) / `.#server` -> the binaries.
+            inherit sisctl server simulator;
+            # `nix build .#python-wheel` -> result-dist/sismatic-*-py3-none-any.whl
             # (a non-`out` output: nix suffixes the out-link with `-dist`)
-            python-sdk-wheel = sismaticSdk.dist;
-            # `nix build .#wheel` -> result/sismatic-*.whl
+            python-wheel = sismaticPython.dist;
+            # `nix build .#python-sdist` -> result/sismatic-*.tar.gz
+            python-sdist = pythonSdist;
+            # `nix build .#wheel` -> result/sismatic_native-*.whl, for this machine.
+            # `nix run .#build-wheel` makes the portable ones.
             inherit wheel;
 
             # The frontend dist `.#server` embeds.
@@ -2109,10 +2241,6 @@
               type = "app";
               program = pkgs.lib.getExe sisctl;
             };
-            sislab = {
-              type = "app";
-              program = pkgs.lib.getExe sislab;
-            };
             # `nix run .#server` starts the composition root.
             server = {
               type = "app";
@@ -2120,9 +2248,9 @@
             };
             # Writes into the working tree: regenerate the Python SDK's models and
             # field names after an API change, then commit them.
-            update-python-sdk = {
+            update-python-models = {
               type = "app";
-              program = pkgs.lib.getExe update-python-sdk;
+              program = pkgs.lib.getExe update-python-models;
             };
             # Pipeline steps, identical locally and in CI.
             build-wheel = {

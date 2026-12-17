@@ -14,7 +14,7 @@ members = [
   "crates/sismatic-translate",
   "crates/sismatic-intent-relay",
   "crates/sisctl",
-  "crates/sislab",
+  "crates/sisctl-direct",
 ]
 
 # Shared across every member so a version/edition/license bump happens once.
@@ -85,11 +85,11 @@ async-trait = "0.1"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 dashmap = "6.2.1"
-# `abi3-py39` builds against CPython's stable ABI, so one wheel covers 3.9+
-# instead of one wheel per interpreter version. (3.9 is the floor because the
-# Python facade takes weak references to `Sis`, which `abi3` only supports from
-# 3.9 on; 3.8 has been EOL since October 2024.)
-pyo3 = { version = "0.29.0", features = ["extension-module", "abi3-py39"] }
+# `abi3-py310` builds against CPython's stable ABI, so one wheel covers 3.10+
+# instead of one wheel per interpreter version. 3.10 is the floor of the whole
+# `sismatic` package, whose HTTP half needs it (3.9 has been EOL since October
+# 2025); weak references to `Sis` need abi3 from 3.9 on, which this covers.
+pyo3 = { version = "0.29.0", features = ["extension-module", "abi3-py310"] }
 # Bridges Rust's `log` output (russh emits the SSH handshake + auth negotiation
 # here) into Python's `logging`, so callers can debug connection failures with
 # `logging.basicConfig(level=logging.DEBUG)`. 0.13.4 is the first release whose
@@ -276,12 +276,14 @@ crates = ["sismatic-sync", "sismatic-intent-relay"]
 may-depend-on = ["domain", "contract", "ports", "mapping"]
 dev-may-depend-on = ["store-adapter"]
 
-# Facades over the device model for lab use, bypassing the store on purpose:
-# the Python package and the `sislab` command line. Each dials devices itself,
-# so neither belongs anywhere a fleet is run; `sisctl` and `sismatic-sdk` are
-# the clients for that.
+# Facades over the device model for direct use, bypassing the store on
+# purpose: the compiled driver behind `sismatic.direct` and the `sisctl-direct`
+# command line behind `sisctl direct`. Each dials devices itself, so neither
+# belongs anywhere a fleet is run; `sisctl` and `sismatic.client` are the
+# clients for that. `sisctl` runs `sisctl-direct` as a separate program and has
+# no dependency on it, which is what keeps it a client.
 [workspace.metadata.architecture.kinds.facade]
-crates = ["sismatic-python-facade", "sislab"]
+crates = ["sismatic-python-facade", "sisctl-direct"]
 may-depend-on = ["domain"]
 
 # The library a front-end builds on to talk to sismatic-server over HTTP:
@@ -322,7 +324,7 @@ may-depend-on = [
 # reachability rule below. An exception that no manifest uses any more fails
 # the check, so none outlives its edge. There are none: the last one admitted
 # the old CLI's direct edge to sismatic-core, and went when that CLI became
-# `sislab`, a facade, beside `sisctl`, a client of the HTTP API. The key stays,
+# `sisctl-direct`, a facade, beside `sisctl`, a client of the HTTP API. The key stays,
 # empty, so the schema keeps naming it and the next exception has a home.
 [workspace.metadata.architecture]
 exceptions = []

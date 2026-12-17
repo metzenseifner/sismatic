@@ -1,20 +1,20 @@
-"""sismatic-sdk: a Python client of sismatic-server's HTTP API.
+"""sismatic.client: drive recorders through sismatic-server's HTTP API.
 
-    from sismatic_sdk import Client
+    from sismatic.client import Client
 
     with Client("unix:///run/sismatic/sismatic.sock") as c:
         c.device("atrium-101").field("firmware")
         c.group("room-5").start_recording().wait(timeout=30)
 
 Every call is a request to a running sismatic-server; nothing here can reach a
-recorder any other way. For driving recorders directly on a lab bench, use the
-`sismatic` package instead.
+recorder any other way, and nothing here imports `sismatic.direct`, which
+dials recorders itself. Pure Python: it works on every platform.
 """
 
 from importlib.metadata import PackageNotFoundError, version
 
 try:
-    __version__ = version("sismatic-sdk")
+    __version__ = version("sismatic")
 except PackageNotFoundError:  # pragma: no cover - running from a checkout
     __version__ = "0+unknown"
 

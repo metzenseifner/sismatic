@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 
-from sismatic_sdk import Client, SismaticError
+from sismatic.client import Client, SismaticError
 
 # What counts as a failed ingest. These are the device's schedule states, as
 # the server names them in RECORDING_EVENTS.state:

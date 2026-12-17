@@ -64,7 +64,7 @@ impl InventorySource for PyInventory<'_, '_> {
 /// `weakref` is enabled so [`from_toml`] can hand a weak reference to an
 /// `atexit` hook, making even a bare `Sis.from_toml(...)` — no `with`, no manual
 /// `close` — tear down before finalization without pinning the session alive.
-#[pyclass(name = "Sis", weakref)]
+#[pyclass(name = "Sis", module = "sismatic.direct", weakref)]
 struct Sismatic {
     sis_keepalive: Option<SisKeepalive>,
     registry: Option<Registry>,
@@ -72,7 +72,7 @@ struct Sismatic {
 }
 
 /// One active alarm, exposed to Python with `.name` and `.level` attributes.
-#[pyclass(name = "Alarm", frozen, get_all)]
+#[pyclass(name = "Alarm", module = "sismatic.direct", frozen, get_all)]
 #[derive(Clone)]
 struct Alarm {
     name: String,
@@ -96,7 +96,7 @@ impl Alarm {
 /// `extra` holds keys this type does not name, each as **JSON text** —
 /// `json.loads` one if you want it. Text rather than a native object so that
 /// this surface and the HTTP API state the same rule about unattested fields.
-#[pyclass(name = "RecordingEvent", frozen, get_all)]
+#[pyclass(name = "RecordingEvent", module = "sismatic.direct", frozen, get_all)]
 #[derive(Clone)]
 struct RecordingEvent {
     db_id: u64,
@@ -430,9 +430,10 @@ fn value_into_py(py: Python<'_>, value: Value) -> PyResult<Py<PyAny>> {
     }
 }
 
-/// The `sismatic` Python extension module.
+/// The `sismatic_native` Python extension module, which users reach as
+/// `sismatic.direct`.
 #[pymodule]
-fn sismatic(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn sismatic_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Bridge Rust's `log` output (russh's SSH handshake and auth negotiation)
     // into Python's `logging`; callers see it with
     // `logging.basicConfig(level=logging.DEBUG)`. Ignore the error if a logger

@@ -163,8 +163,8 @@ let
       edits = [ (dep "sismatic-intent-relay" "dependencies" "sismatic-sync = { workspace = true }") ];
     };
     M4 = {
-      change = "an exception `sislab` → `sismatic-store-memory` that no manifest uses";
-      edits = [ (exception "sislab" "sismatic-store-memory" "M4") ];
+      change = "an exception `sisctl-direct` → `sismatic-store-memory` that no manifest uses";
+      edits = [ (exception "sisctl-direct" "sismatic-store-memory" "M4") ];
     };
     M5 = {
       change = "`sismatic-translate` removed from its kind";
@@ -484,12 +484,12 @@ let
           old = "all-features = true";
           new = "all-features = false";
         }
-        (dep "sislab" "dependencies" "pyo3 = { workspace = true, optional = true }")
+        (dep "sisctl-direct" "dependencies" "pyo3 = { workspace = true, optional = true }")
       ];
       command = denyBans;
     };
     P4b = {
-      edits = [ (dep "sislab" "dependencies" "pyo3 = { workspace = true, optional = true }") ];
+      edits = [ (dep "sisctl-direct" "dependencies" "pyo3 = { workspace = true, optional = true }") ];
       command = denyBans;
     };
   };

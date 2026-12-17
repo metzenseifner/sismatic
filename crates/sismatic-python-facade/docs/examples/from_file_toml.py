@@ -1,4 +1,4 @@
-from sismatic import Sis
+from sismatic.direct import Sis
 import time
 import logging
 logging.basicConfig(level=logging.INFO)

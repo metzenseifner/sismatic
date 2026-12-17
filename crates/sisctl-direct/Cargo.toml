@@ -1,12 +1,12 @@
 [package]
-name = "sislab"
-description = "Lab command line that drives Extron SIS devices directly over SSH, bypassing sismatic-server"
+name = "sisctl-direct"
+description = "Drives Extron SIS devices directly over SSH, bypassing sismatic-server; run as `sisctl direct`"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "sislab"
+name = "sisctl-direct"
 path = "src/main.rs"
 
 [dependencies]

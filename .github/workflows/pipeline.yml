@@ -453,9 +453,15 @@ jobs:
           REGISTRY_DOCS_TOKEN: ${{ secrets[matrix.registry.docsTokenSecret] }}
         run: nix run ".#publish-docs-$REGISTRY"
 
-  # Portable wheels: one native runner per platform, each running the same
-  # `nix run .#build-wheel`. The cargo cache below keeps repeat runs from
-  # recompiling aws-lc-sys (pulled in by russh) from scratch.
+  # Portable sismatic-native wheels: one native runner per platform, each
+  # running the same `nix run .#build-wheel` (two wheels on Linux: glibc and
+  # musl). The cargo cache below keeps repeat runs from recompiling aws-lc-sys
+  # (pulled in by russh) from scratch.
+  #
+  # `system` and `machine` are what `sys.platform` and `platform.machine()`
+  # report there. The flake's python-platforms check holds them equal to
+  # clients/python/src/sismatic/_platforms.py, the list the `sismatic` wheel's
+  # install condition is written from: add a platform in both places.
   wheels:
     name: Wheel ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
@@ -463,13 +469,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ubuntu = x86_64 linux, macos-26-intel = x86_64 macOS,
-        # macos-26 = aarch64 macOS.
-        runner:
-          - ubuntu-latest
-          - ubuntu-24.04-arm
-          # - macos-26-intel
-          - macos-26
+        include:
+          - { runner: ubuntu-latest, system: linux, machine: x86_64 }
+          - { runner: ubuntu-24.04-arm, system: linux, machine: aarch64 }
+          # - { runner: macos-26-intel, system: darwin, machine: x86_64 }
+          - { runner: macos-26, system: darwin, machine: arm64 }
     steps:
       - uses: actions/checkout@v4
       # Restore-only: the `binaries` job owns this family's cache on each of
@@ -494,8 +498,19 @@ jobs:
           restore-keys: |
             wheel-cargo-${{ matrix.runner }}-
 
-      - name: Build portable wheel
+      - name: Build portable wheels
         run: nix run .#build-wheel
+
+      # The musl wheel can only be proven where musl is the libc. Alpine's
+      # Python loads the wheel and its compiled module; the rest of the package
+      # is pure Python and covered by the flake's checks.
+      - name: Import the musllinux wheel on Alpine
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" python:3.12-alpine sh -euc '
+            pip install --quiet --no-index /dist/sismatic_native-*musllinux*.whl
+            python -c "import sismatic_native as n; print(n.Sis)"
+          '
 
       - uses: actions/upload-artifact@v4
         with:
@@ -580,12 +595,13 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  # sismatic-sdk, the pure-Python client of the HTTP API: one universal wheel
-  # (py3-none-any), so one runner and no build matrix. Its tests, mypy and the
-  # end-to-end run against a live server are `check` matrix entries
-  # (python-sdk, python-sdk-generated, clients-e2e); this job only packages it.
-  sdk-wheel:
-    name: Python SDK wheel
+  # sismatic, the pure-Python package: one universal wheel (py3-none-any) and
+  # its source archive, so one runner and no build matrix. Its tests, mypy and
+  # the end-to-end run against a live server are `check` matrix entries
+  # (python-package, python-models-generated, python-install,
+  # python-platforms, clients-e2e); this job only packages it.
+  python-package:
+    name: Python package
     needs: deps
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -595,19 +611,20 @@ jobs:
         with:
           family: check
 
-      # Copy from the store path nix prints rather than from an out-link:
-      # python-sdk-wheel is the `dist` output, so `--out-link X` would be
-      # named `X-dist`, and a glob on `X/` matches nothing.
-      - name: Build and stage wheel
+      # Copy from the store paths nix prints rather than from out-links:
+      # python-wheel is the `dist` output, so `--out-link X` would be named
+      # `X-dist`, and a glob on `X/` matches nothing.
+      - name: Build and stage wheel and source archive
         run: |
-          out=$(nix build .#python-sdk-wheel --no-link --print-out-paths --print-build-logs)
-          mkdir -p sdk-dist
-          cp -L "$out"/*.whl sdk-dist/
-          ls -l sdk-dist
+          wheel=$(nix build .#python-wheel --no-link --print-out-paths --print-build-logs)
+          sdist=$(nix build .#python-sdist --no-link --print-out-paths --print-build-logs)
+          mkdir -p python-dist
+          cp -L "$wheel"/*.whl "$sdist"/*.tar.gz python-dist/
+          ls -l python-dist
       - uses: actions/upload-artifact@v4
         with:
-          name: sdk-wheel
-          path: sdk-dist/*.whl
+          name: python-package
+          path: python-dist/*
           if-no-files-found: error
 
   # The single required status check on `main` (ruleset: protect-trunk).
@@ -645,7 +662,7 @@ jobs:
         container,
         wheels,
         sdist,
-        sdk-wheel,
+        python-package,
         docs,
         prune-cargo-cache,
       ]
@@ -670,7 +687,7 @@ jobs:
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [check, crate, binaries, container, wheels, sdist, sdk-wheel, docs]
+    needs: [check, crate, binaries, container, wheels, sdist, python-package, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -709,18 +726,23 @@ jobs:
           files: release/*
           generate_release_notes: true
 
-  # On a v* tag, ship the built wheels + sdist to PyPI. Inlined here rather than
-  # split into a reusable workflow: PyPI's PEP 740 attestation records this file
-  # (the top-level workflow_ref) as its Build Config URI, so publishing from a
-  # reusable workflow makes that identity disagree with the OIDC
-  # job_workflow_ref and PyPI rejects the upload. Keeping it inline means both
-  # the OIDC auth and the attestation resolve to pipeline.yml — configure
-  # sismatic's PyPI Trusted Publisher to this file (pipeline.yml) and the `pypi`
-  # environment below.
+  # On a v* tag, ship both Python projects to PyPI: `sismatic-native` (the
+  # compiled driver's wheels and source archive) and then `sismatic` (the
+  # pure package, which requires the driver at exactly its version). Native
+  # first, so the requirement resolves the moment `sismatic` is visible.
+  #
+  # Inlined here rather than split into a reusable workflow: PyPI's PEP 740
+  # attestation records this file (the top-level workflow_ref) as its Build
+  # Config URI, so publishing from a reusable workflow makes that identity
+  # disagree with the OIDC job_workflow_ref and PyPI rejects the upload.
+  # Keeping it inline means both the OIDC auth and the attestation resolve to
+  # pipeline.yml. Both PyPI projects, sismatic and sismatic-native, need a
+  # Trusted Publisher for this file (pipeline.yml) and the `pypi` environment
+  # below; one OIDC token then serves both uploads.
   publish-pypi:
     name: Publish to PyPI
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [check, wheels, sdist]
+    needs: [check, wheels, sdist, python-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -730,63 +752,38 @@ jobs:
       # Required for Trusted Publishing (OIDC) and PEP 740 attestations.
       id-token: write
     steps:
-      # Wheels + sdist were uploaded earlier in this same run, so no run-id is
-      # needed — download-artifact pulls them straight from the current run.
+      # Every distribution was uploaded earlier in this same run, so no run-id
+      # is needed: download-artifact pulls them straight from the current run.
       - name: Download pipeline artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
 
-      # Gather only the Python distributions. The pipeline also uploads the
-      # sismatic-server tarballs and a crate tarball, neither of which is a
-      # PyPI artifact, and the sismatic-sdk wheel, which belongs to another
-      # PyPI project and is published by `publish-pypi-sdk` below; uploading it
-      # here would be refused by this project's Trusted Publisher and fail the
-      # whole upload.
-      - name: Collect wheels + sdist
+      # Two directories, one per PyPI project, by file name. The pipeline also
+      # uploads the sismatic-server tarballs and a crate tarball, which belong
+      # to neither. Each must hold something, or a release would go out
+      # without half of the package.
+      - name: Collect the two projects' files
         run: |
-          mkdir -p dist
-          find artifacts \( -name '*.whl' -o -name '*.tar.gz' \) \
-            -not -name 'sismatic-server-*' -not -name '*crate*' \
-            -not -name 'sismatic_sdk-*' \
-            -exec cp -n {} dist/ \;
-          echo "Files to publish:"
-          ls -l dist
+          set -euo pipefail
+          mkdir -p native-dist package-dist
+          find artifacts \( -name 'sismatic_native-*.whl' -o -name 'sismatic_native-*.tar.gz' \) \
+            -exec cp -n {} native-dist/ \;
+          find artifacts \( -name 'sismatic-*-py3-none-any.whl' -o -name 'sismatic-[0-9]*.tar.gz' \) \
+            -exec cp -n {} package-dist/ \;
+          for dir in native-dist package-dist; do
+            echo "$dir:"; ls -l "$dir"
+            [ -n "$(ls -A "$dir")" ] || { echo "::error::$dir is empty"; exit 1; }
+          done
 
-      - name: Publish to PyPI
+      - name: Publish sismatic-native to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist
+          packages-dir: native-dist
           print-hash: true
 
-  # On a v* tag, ship the sismatic-sdk wheel to its own PyPI project. Inline in
-  # this file for the attestation reason given above `publish-pypi`.
-  #
-  # Off until a maintainer turns it on, because it needs set-up nothing in this
-  # repository can do: a `sismatic-sdk` project on PyPI with a Trusted Publisher
-  # for this workflow file and the `pypi-sdk` environment. Then set the
-  # repository variable PUBLISH_SISMATIC_SDK to `true`. Until then the job is
-  # skipped rather than failing every release.
-  publish-pypi-sdk:
-    name: Publish sismatic-sdk to PyPI
-    if: startsWith(github.ref, 'refs/tags/') && vars.PUBLISH_SISMATIC_SDK == 'true'
-    needs: [check, sdk-wheel]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment:
-      name: pypi-sdk
-      url: https://pypi.org/project/sismatic-sdk/
-    permissions:
-      id-token: write
-    steps:
-      - name: Download the SDK wheel
-        uses: actions/download-artifact@v4
-        with:
-          name: sdk-wheel
-          path: dist
-
-      - name: Publish to PyPI
+      - name: Publish sismatic to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist
+          packages-dir: package-dist
           print-hash: true
