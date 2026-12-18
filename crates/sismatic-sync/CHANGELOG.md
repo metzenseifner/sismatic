@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1](https://github.com/metzenseifner/sismatic/compare/v2.0.0...v2.0.1) - 2026-12-18
+
+### Fixed
+
+- race on recording state. now ignores stale recording states.
+
 ## [2.0.0](https://github.com/metzenseifner/sismatic/compare/v1.0.0...v2.0.0) - 2026-12-18
 
 ### Added
