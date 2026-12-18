@@ -206,11 +206,16 @@ jobs:
           path: out/crate/**
           if-no-files-found: error
 
-  # Publishable sismatic-server binaries: one native runner per architecture, so
-  # nothing is cross-compiled and aws-lc-sys keeps its native cmake path. What
-  # "portable" means per platform (statically linked musl on Linux, a rewritten
-  # libiconv load command on macOS), what the tarball is called and what goes
-  # in it are all decided by `.#server-release` — this job only uploads it.
+  # Publishable sismatic-server binaries. Linux builds natively per architecture
+  # (statically linked musl); macOS arm64 is cross-built on a Linux runner
+  # through `zig cc` (`.#server-release-aarch64-apple-darwin`), so no job here
+  # needs a macOS runner. What "portable" means per platform, what the tarball
+  # is called and what goes in it are all decided by the flake — this job only
+  # uploads it.
+  #
+  # `family` keeps the darwin row's cache apart: it shares ubuntu-24.04-arm
+  # with the aarch64-linux row, and one (family, arch) may have only one
+  # saving job. Its closure (zig, the darwin rust target) barely overlaps anyway.
   binaries:
     name: Server ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -219,22 +224,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, target: x86_64-linux }
-          - { runner: ubuntu-24.04-arm, target: aarch64-linux }
-          # - { runner: macos-26-intel, target: x86_64-darwin }
-          - { runner: macos-26, target: aarch64-darwin }
+          - { runner: ubuntu-latest, target: x86_64-linux, package: server-release, family: dist }
+          - { runner: ubuntu-24.04-arm, target: aarch64-linux, package: server-release, family: dist }
+          - { runner: ubuntu-24.04-arm, target: aarch64-darwin, package: server-release-aarch64-apple-darwin, family: dist-darwin }
     steps:
       - uses: actions/checkout@v4
-      # One job per architecture in this family, so each is its own seeder and
-      # no two jobs ever race on the same key.
+      # One job per (family, architecture), so each is its own seeder and no
+      # two jobs ever race on the same key.
       - uses: ./.github/actions/nix
         with:
-          family: dist
+          family: ${{ matrix.family }}
           save: "true"
           max-store-size: 4G
 
       - name: Build server release
-        run: nix build .#server-release --out-link result-server --print-build-logs
+        run: nix build ".#${{ matrix.package }}" --out-link result-server --print-build-logs
 
       - uses: actions/upload-artifact@v4
         with:
@@ -243,8 +247,8 @@ jobs:
           if-no-files-found: error
 
   # The container image: one native runner per architecture, same as
-  # `binaries` and for the same reason — the image content is `serverStatic`,
-  # so building it elsewhere would mean cross-compiling aws-lc-sys' vendored C.
+  # the Linux `binaries` rows — the image content is `serverStatic`, built
+  # natively per architecture.
   #
   # This job holds no credentials and can reach no registry. It builds the
   # image, asserts what the image promises a cluster, and hands the archive on
@@ -453,39 +457,42 @@ jobs:
           REGISTRY_DOCS_TOKEN: ${{ secrets[matrix.registry.docsTokenSecret] }}
         run: nix run ".#publish-docs-$REGISTRY"
 
-  # Portable sismatic-native wheels: one native runner per platform, each
-  # running the same `nix run .#build-wheel` (two wheels on Linux: glibc and
-  # musl). The cargo cache below keeps repeat runs from recompiling aws-lc-sys
-  # (pulled in by russh) from scratch.
+  # Portable sismatic-native wheels, all on Linux runners. Linux wheels build
+  # natively per architecture (`nix run .#build-wheel`: two each, glibc and
+  # musl); the macOS arm64 wheel is cross-built through `zig cc`
+  # (`nix run .#build-wheel-macos`), which also fails the job if the module
+  # needs a newer macOS than the wheel's tag claims.
   #
   # `system` and `machine` are what `sys.platform` and `platform.machine()`
-  # report there. The flake's python-platforms check holds them equal to
+  # report where the wheel installs, not on the runner that builds it. The
+  # flake's python-platforms check holds them equal to
   # clients/python/src/sismatic/_platforms.py, the list the `sismatic` wheel's
   # install condition is written from: add a platform in both places.
   wheels:
-    name: Wheel ${{ matrix.runner }}
+    name: Wheel ${{ matrix.system }}-${{ matrix.machine }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        # `system-machine` names the job, the artifact and the cargo cache; the
+        # runner label cannot, since two rows share ubuntu-24.04-arm. `family`
+        # picks the Nix cache the matching `binaries` row seeds.
         include:
-          - { runner: ubuntu-latest, system: linux, machine: x86_64 }
-          - { runner: ubuntu-24.04-arm, system: linux, machine: aarch64 }
-          # - { runner: macos-26-intel, system: darwin, machine: x86_64 }
-          - { runner: macos-26, system: darwin, machine: arm64 }
+          - { runner: ubuntu-latest, system: linux, machine: x86_64, app: build-wheel, family: dist }
+          - { runner: ubuntu-24.04-arm, system: linux, machine: aarch64, app: build-wheel, family: dist }
+          - { runner: ubuntu-24.04-arm, system: darwin, machine: arm64, app: build-wheel-macos, family: dist-darwin }
     steps:
       - uses: actions/checkout@v4
-      # Restore-only: the `binaries` job owns this family's cache on each of
-      # these architectures, and the two run concurrently.
+      # Restore-only: the `binaries` job owns each (family, architecture)
+      # cache, and the two run concurrently.
       - uses: ./.github/actions/nix
         with:
-          family: dist
+          family: ${{ matrix.family }}
 
-      # Nix caches the toolchain/maturin/zig/cmake; this caches the *cargo*
-      # build (crates + target/), so aws-lc-sys is only compiled once per
-      # platform+lockfile. Keyed by runner (not runner.os) to keep the two
-      # macOS archs separate.
+      # Nix caches the toolchain/maturin/zig; this caches the *cargo* build
+      # (crates + target/), so ring and the rest compile once per
+      # wheel+lockfile.
       - name: Cache cargo build
         uses: actions/cache@v4
         with:
@@ -494,18 +501,19 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: wheel-cargo-${{ matrix.runner }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          key: wheel-cargo-${{ matrix.system }}-${{ matrix.machine }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
-            wheel-cargo-${{ matrix.runner }}-
+            wheel-cargo-${{ matrix.system }}-${{ matrix.machine }}-
 
       - name: Build portable wheels
-        run: nix run .#build-wheel
+        run: nix run ".#${{ matrix.app }}"
 
       # The musl wheel can only be proven where musl is the libc. Alpine's
       # Python loads the wheel and its compiled module; the rest of the package
-      # is pure Python and covered by the flake's checks.
+      # is pure Python and covered by the flake's checks. Keyed on the wheel's
+      # system, not the runner's: the darwin row runs on Linux too.
       - name: Import the musllinux wheel on Alpine
-        if: runner.os == 'Linux'
+        if: matrix.system == 'linux'
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" python:3.12-alpine sh -euc '
             pip install --quiet --no-index /dist/sismatic_native-*musllinux*.whl
@@ -514,7 +522,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-${{ matrix.runner }}
+          name: wheel-${{ matrix.system }}-${{ matrix.machine }}
           path: dist/*.whl
           if-no-files-found: error
 
