@@ -90,8 +90,9 @@ use sismatic_api_types::{
 };
 use sismatic_store::group::{GroupState, expects};
 use sismatic_store::outbox::{
-    BarrierPolicy, Claim, Outcome, Reconcile, Submission, SubmitError, Verb, WriteDrain, WriteLog,
-    WriteSubmit, admit, epoch_of, opens_recording, reconcile, retryable, rollback,
+    BarrierPolicy, Claim, FencingToken, Outcome, Reconcile, Reconciled, Submission, SubmitError,
+    Verb, WriteDrain, WriteLog, WriteSubmit, admit, epoch_of, fresh, moves_recording,
+    opens_recording, reconcile, retryable, rollback,
 };
 use sismatic_store::{ReadError, WriteError};
 
@@ -115,6 +116,14 @@ struct DeviceLog {
     history: Vec<WriteId>,
     /// Idempotency key -> the write it first produced.
     keys: BTreeMap<String, WriteId>,
+    /// Bumped on every admission and every settling of a write that moves the
+    /// recording; a [`FencingToken`] carries the value its read was sent
+    /// under. See [`Reconcile`] for why an answer must not outlive it.
+    move_generation: u64,
+    /// Claimed recording-moving writes not yet settled. A count rather than a
+    /// set, because `claim_head` and `settle` are the only transitions into
+    /// and out of `InFlight` and they pair one to one.
+    in_flight_moves: usize,
 }
 
 /// An unknown device is idle at epoch 0 — the same reasoning `ReadStore::latest`
@@ -135,6 +144,8 @@ impl Default for DeviceLog {
             queue: VecDeque::new(),
             history: Vec::new(),
             keys: BTreeMap::new(),
+            move_generation: 0,
+            in_flight_moves: 0,
         }
     }
 }
@@ -439,6 +450,9 @@ impl WriteSubmit for MemoryOutbox {
             log.desired_recording_state = after;
             if opens_recording(before, after) {
                 log.epoch = epoch;
+            }
+            if moves_recording(Verb::of(&s.intent)) {
+                log.move_generation += 1;
             }
             if let Some(key) = &s.idempotency_key {
                 log.keys.insert(key.clone(), id.clone());
@@ -849,6 +863,12 @@ impl WriteDrain for MemoryOutbox {
         }
 
         let log = state.logs.entry(device.clone()).or_default();
+        // Every arm, the retry included: an attempt that failed may still have
+        // reached the device, so a read sent while it was out proves nothing.
+        if moves_recording(Verb::of(&record.intent)) {
+            log.in_flight_moves = log.in_flight_moves.saturating_sub(1);
+            log.move_generation += 1;
+        }
         match outcome {
             Outcome::Succeeded(value) => {
                 record.status = WriteStatus::Succeeded { value };
@@ -912,15 +932,28 @@ impl WriteDrain for MemoryOutbox {
 
 #[async_trait::async_trait]
 impl Reconcile for MemoryOutbox {
+    async fn fencing_token(&self, device: DeviceId) -> Result<FencingToken, WriteError> {
+        // Think: an unknown device has generation 0, the same answer its default log gives.
+        let state = self.state();
+        Ok(FencingToken(
+            state.logs.get(&device).map_or(0, |log| log.move_generation),
+        ))
+    }
+
     async fn reconcile(
         &self,
         device: DeviceId,
+        token: FencingToken,
         observed: RecordingState,
-    ) -> Result<(), WriteError> {
-        // Principle: separate policy from mechanism: the pure `outbox::reconcile` decides the
-        // state; this method applies it and advances the epoch when a new take opens.
+    ) -> Result<Reconciled, WriteError> {
+        // Principle: separate policy from mechanism: the pure `outbox::fresh` and
+        // `outbox::reconcile` decide; this method applies, and advances the epoch when a new
+        // take opens.
         let mut state = self.state();
         let log = state.logs.entry(device).or_default();
+        if !fresh(token, log.move_generation, self.owes_a_move(log)) {
+            return Ok(Reconciled::Stale);
+        }
         let before = log.desired_recording_state;
         // The free function `outbox::reconcile`, not this method: the policy
         // table is pure and shared by every adapter.
@@ -932,11 +965,25 @@ impl Reconcile for MemoryOutbox {
             log.epoch += 1;
         }
         log.desired_recording_state = after;
-        Ok(())
+        Ok(Reconciled::Applied)
     }
 }
 
 impl MemoryOutbox {
+    /// Whether `log` still owes the device a recording-moving write: one
+    /// claimed and unsettled, or one queued, a retry backing off included.
+    ///
+    /// Read from the queue rather than counted, because rows leave the queue
+    /// by more routes (claim, cancel, a barrier expiry) than they enter it.
+    fn owes_a_move(&self, log: &DeviceLog) -> bool {
+        log.in_flight_moves > 0
+            || log.queue.iter().any(|id| {
+                self.records
+                    .get(id)
+                    .is_some_and(|record| moves_recording(Verb::of(&record.intent)))
+            })
+    }
+
     /// Pop `device`'s head and mark it in flight. The caller has already
     /// established that the head is due and claimable.
     fn claim_head(
@@ -960,6 +1007,9 @@ impl MemoryOutbox {
         record.status = WriteStatus::InFlight;
         record.attempts += 1;
         record.updated_at = at.clone();
+        if moves_recording(Verb::of(&record.intent)) {
+            log.in_flight_moves += 1;
+        }
         Ok(Some(record.clone()))
     }
 
@@ -1565,14 +1615,31 @@ mod tests {
 
     // ---- reconciliation ---------------------------------------------------
 
+    /// A fencing token taken now, then the answer folded in under it: a read with
+    /// nothing in between.
+    async fn observe(outbox: &MemoryOutbox, observed: RecordingState) -> Reconciled {
+        let token = outbox.fencing_token(DEV.to_owned()).await.unwrap();
+        outbox
+            .reconcile(DEV.to_owned(), token, observed)
+            .await
+            .unwrap()
+    }
+
+    async fn desired(outbox: &MemoryOutbox) -> DesiredRecordingState {
+        desired_recording_state_of(outbox, DEV)
+            .await
+            .desired_recording_state
+    }
+
     #[tokio::test]
     async fn an_observed_recording_freezes_metadata_this_process_never_started() {
         let outbox = outbox();
         assert!(submit(&outbox, "before", title("a")).await.is_ok());
-        outbox
-            .reconcile(DEV.to_owned(), RecordingState::Started)
-            .await
-            .unwrap();
+        // Metadata in the queue does not make an answer stale: it moves nothing.
+        assert_eq!(
+            observe(&outbox, RecordingState::Started).await,
+            Reconciled::Applied
+        );
         assert!(submit(&outbox, "after", title("b")).await.is_err());
         assert_eq!(desired_recording_state_of(&outbox, DEV).await.epoch, 1);
     }
@@ -1583,16 +1650,129 @@ mod tests {
         submit(&outbox, "start", Intent::StartRecording)
             .await
             .unwrap();
-        outbox
-            .reconcile(DEV.to_owned(), RecordingState::Unknown)
+        dispatch(
+            &outbox,
+            Outcome::Succeeded(ReadValue::State(RecordingState::Started)),
+        )
+        .await;
+        assert_eq!(
+            observe(&outbox, RecordingState::Unknown).await,
+            Reconciled::Applied
+        );
+        assert_eq!(desired(&outbox).await, DesiredRecordingState::Recording);
+    }
+
+    /// The clients-e2e failure of the v2.0.0 tag: a poll sent before a start
+    /// reached the device answered `Stopped` after the start was admitted, and
+    /// unfroze metadata for the take about to begin.
+    #[tokio::test]
+    async fn a_read_sent_before_a_start_cannot_unfreeze_its_take() {
+        let outbox = outbox();
+        let token = outbox.fencing_token(DEV.to_owned()).await.unwrap();
+        submit(&outbox, "start", Intent::StartRecording)
             .await
             .unwrap();
+        dispatch(
+            &outbox,
+            Outcome::Succeeded(ReadValue::State(RecordingState::Started)),
+        )
+        .await;
+
+        let late = outbox
+            .reconcile(DEV.to_owned(), token, RecordingState::Stopped)
+            .await
+            .unwrap();
+        assert_eq!(late, Reconciled::Stale);
+        assert_eq!(desired(&outbox).await, DesiredRecordingState::Recording);
         assert_eq!(
-            desired_recording_state_of(&outbox, DEV)
-                .await
-                .desired_recording_state,
-            DesiredRecordingState::Recording
+            submit(&outbox, "too-late", title("x")).await.unwrap_err(),
+            SubmitError::Rejected {
+                device: DEV.to_owned(),
+                rejection: Rejection::MetadataFrozen,
+                desired_recording_state: DesiredRecordingState::Recording,
+            }
         );
+    }
+
+    /// The other half of the same window: a read sent *after* admission, while
+    /// the start is still queued or out, truthfully answers `Stopped`.
+    #[tokio::test]
+    async fn a_read_while_a_start_is_owed_cannot_unfreeze_its_take() {
+        let outbox = outbox();
+        submit(&outbox, "start", Intent::StartRecording)
+            .await
+            .unwrap();
+        // Queued.
+        assert_eq!(
+            observe(&outbox, RecordingState::Stopped).await,
+            Reconciled::Stale
+        );
+        // Claimed, not yet settled.
+        outbox.claim_next(DEV.to_owned(), at(T0)).await.unwrap();
+        assert_eq!(
+            observe(&outbox, RecordingState::Stopped).await,
+            Reconciled::Stale
+        );
+        assert_eq!(desired(&outbox).await, DesiredRecordingState::Recording);
+    }
+
+    /// A retry backing off is still owed, and the failed attempt that put it
+    /// there may have reached the device.
+    #[tokio::test]
+    async fn a_start_awaiting_its_retry_still_holds_the_freeze() {
+        let outbox = outbox();
+        submit(&outbox, "start", Intent::StartRecording)
+            .await
+            .unwrap();
+        dispatch(&outbox, Outcome::Failed("timeout".into())).await;
+        assert_eq!(
+            observe(&outbox, RecordingState::Stopped).await,
+            Reconciled::Stale
+        );
+        assert_eq!(desired(&outbox).await, DesiredRecordingState::Recording);
+    }
+
+    /// Once the start has settled, the device is the authority again: a take
+    /// stopped from the front panel unfreezes metadata as it always did.
+    #[tokio::test]
+    async fn a_read_sent_after_the_start_settled_is_folded_in() {
+        let outbox = outbox();
+        submit(&outbox, "start", Intent::StartRecording)
+            .await
+            .unwrap();
+        dispatch(
+            &outbox,
+            Outcome::Succeeded(ReadValue::State(RecordingState::Started)),
+        )
+        .await;
+        assert_eq!(
+            observe(&outbox, RecordingState::Stopped).await,
+            Reconciled::Applied
+        );
+        assert_eq!(desired(&outbox).await, DesiredRecordingState::Idle);
+        assert!(submit(&outbox, "after", title("x")).await.is_ok());
+    }
+
+    /// Metadata and settings move nothing, so writing them does not silence
+    /// the device: a front-panel start is still seen while they flow.
+    #[tokio::test]
+    async fn writes_that_move_nothing_do_not_make_an_answer_stale() {
+        let outbox = outbox();
+        let token = outbox.fencing_token(DEV.to_owned()).await.unwrap();
+        submit(&outbox, "a", title("a")).await.unwrap();
+        dispatch(
+            &outbox,
+            Outcome::Succeeded(ReadValue::State(RecordingState::Stopped)),
+        )
+        .await;
+        assert_eq!(
+            outbox
+                .reconcile(DEV.to_owned(), token, RecordingState::Started)
+                .await
+                .unwrap(),
+            Reconciled::Applied
+        );
+        assert_eq!(desired(&outbox).await, DesiredRecordingState::Recording);
     }
 
     // ---- idempotency ------------------------------------------------------

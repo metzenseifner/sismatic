@@ -147,6 +147,49 @@ pub const fn reconcile(
     }
 }
 
+/// A device's move generation when a read was sent.
+///
+/// The generation counts the events that make a device's answer about its
+/// recording state stale: the admission of a write that moves the recording
+/// (see [`moves_recording`]) and the settling of one. It is a counter rather
+/// than a timestamp so that two events inside one clock tick still differ, and
+/// so that nothing depends on the observer's clock agreeing with the outbox's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FencingToken(pub u64);
+
+/// What [`Reconcile::reconcile`] did with an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reconciled {
+    /// Folded into the desired recording state (possibly changing nothing).
+    Applied,
+    /// Dropped: the read may predate a write this process admitted.
+    Stale,
+}
+
+/// Whether an answer read under `token` may be folded in now.
+///
+/// Both conditions are needed. An unchanged generation alone would accept a
+/// read sent while a start sat in the queue, which truthfully says `Stopped`
+/// because the start has not run yet; nothing outstanding alone would accept a
+/// read sent just before a start that has since run and settled.
+pub const fn fresh(token: FencingToken, generation: u64, outstanding_moves: bool) -> bool {
+    token.0 == generation && !outstanding_moves
+}
+
+/// Whether a write of this verb moves the recording, and so makes any answer
+/// about it read before the write settled stale.
+///
+/// A reboot is not one: it is refused while recording, so it never moves the
+/// recording state. Metadata and settings leave it where it is by definition.
+pub const fn moves_recording(verb: Verb) -> bool {
+    // Principle: total, wildcard-free match (algebraic data types): a new `Verb` fails to
+    // compile here until someone decides whether it moves the recording.
+    match verb {
+        Verb::Start | Verb::Stop | Verb::Pause => true,
+        Verb::Reboot | Verb::WriteMetadata | Verb::WriteSetting => false,
+    }
+}
+
 /// What was claimed and what became of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -227,8 +270,8 @@ pub trait WriteDrain: Send + Sync {
 /// before a reboot, and when it recovers writes a previous process left in
 /// flight.
 ///
-/// A port of its own rather than a fourth method on [`WriteDrain`], because the
-/// two have different holders. The poll loop needs this one verb; on
+/// A port of its own rather than more methods on [`WriteDrain`], because the
+/// two have different holders. The poll loop needs these two verbs; on
 /// `WriteDrain` it would also be handed `claim_next` and `settle`, and nothing
 /// but review would stop it from dispatching a write. Split, a poll loop cannot
 /// name the queue at all.
@@ -237,12 +280,38 @@ pub trait WriteDrain: Send + Sync {
 /// of commands, through its front panel, and this is how such a command reaches
 /// the admission table. When the device and the outbox disagree, the device
 /// wins, except when it reports nothing; see [`reconcile`] for the table.
+///
+/// # Two calls, a fencing token between them
+///
+/// "The device wins" holds only for an answer that describes the device *after*
+/// everything this process asked of it. A `RUNNING_STATE` read sent before a
+/// start reached the device answers `Stopped`, and so does a read sent after
+/// the start was admitted but before the relay ran it. Either answer, folded in,
+/// would move an admitted `Recording` back to `Idle` and unfreeze metadata for
+/// a take about to begin — a metadata edit admitted in that window then reaches
+/// a recorder mid-take.
+///
+/// So the observer takes a [`fencing_token`](Self::fencing_token) *before* it sends the read
+/// and hands it back with the answer; the adapter folds the answer in only when
+/// [`fresh`] says no recording-moving write was admitted or settled in between,
+/// and none is still owed. A stale answer is dropped, not queued: the next poll
+/// is an answer that is not.
 #[async_trait::async_trait]
 pub trait Reconcile: Send + Sync {
+    /// Where `device`'s recording-moving writes stand now. Taken before the
+    /// read whose answer will be passed to [`reconcile`](Self::reconcile).
+    async fn fencing_token(&self, device: DeviceId) -> Result<FencingToken, WriteError>;
+
     /// Fold `observed` into `device`'s desired recording state, advancing the
-    /// epoch when the observation opens a recording this process never admitted.
-    async fn reconcile(&self, device: DeviceId, observed: RecordingState)
-    -> Result<(), WriteError>;
+    /// epoch when the observation opens a recording this process never admitted
+    /// — unless `token` shows the read may predate a write of this process's
+    /// own, in which case nothing changes and [`Reconciled::Stale`] says so.
+    async fn reconcile(
+        &self,
+        device: DeviceId,
+        token: FencingToken,
+        observed: RecordingState,
+    ) -> Result<Reconciled, WriteError>;
 }
 
 /// An [`Intent`] with its payload stripped. The admission table depends on the
@@ -564,6 +633,31 @@ fn reconcile_lets_the_device_win_except_when_it_says_nothing() {
         assert_eq!(
             reconcile(desired_recording_state, RecordingState::Unknown),
             desired_recording_state
+        );
+    }
+}
+
+/// An answer counts only when nothing of this process's own moved, or could
+/// still move, the recording while the read was out.
+#[test]
+fn an_answer_is_fresh_only_with_no_move_in_between_and_none_owed() {
+    let token = FencingToken(3);
+    assert!(fresh(token, 3, false));
+    // A start admitted (or settled) after the read was sent.
+    assert!(!fresh(token, 4, false));
+    // A start still queued: the device truthfully says `Stopped`, for now.
+    assert!(!fresh(token, 3, true));
+    assert!(!fresh(token, 4, true));
+}
+
+#[test]
+fn only_the_lifecycle_verbs_move_the_recording() {
+    use Verb::*;
+    for verb in [Start, Stop, Pause, Reboot, WriteMetadata, WriteSetting] {
+        assert_eq!(
+            moves_recording(verb),
+            matches!(verb, Start | Stop | Pause),
+            "{verb:?}"
         );
     }
 }

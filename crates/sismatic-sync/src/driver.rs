@@ -143,7 +143,7 @@ use sismatic_core::devices::registry::Registry;
 use sismatic_core::protocol::Value;
 use sismatic_core::protocol::instructions::query::Query;
 use sismatic_store::DynWriteStore;
-use sismatic_store::outbox::DynReconcile;
+use sismatic_store::outbox::{DynReconcile, Reconciled};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
@@ -875,6 +875,15 @@ async fn poll_loop(
                     continue;
                 }
 
+                // Taken *before* the read is sent: the answer may only be folded
+                // into the desired recording state if nothing this process asked
+                // of the device moved the recording while the read was out (see
+                // `Reconcile`). A fencing token that cannot be had just means no fold.
+                let fencing_token = match reconciler.as_ref().filter(|_| is_running_state(&field)) {
+                    Some(reconciler) => reconciler.fencing_token(device.id().to_string()).await.ok(),
+                    None => None,
+                };
+
                 let outcome = device.run(&instruction).await;
 
                 // Count the answer *before* anything else looks at it. Only a
@@ -942,20 +951,31 @@ async fn poll_loop(
                 // `None`. The effect stays outside the pipeline, so the `.await` is visible.
                 let to_report = reconciler
                     .as_ref()
-                    .filter(|_| is_running_state(&field))
+                    .zip(fencing_token)
                     .zip(outcome.as_ref().ok().and_then(Value::as_state));
 
                 // Reconcile before persisting, and by borrow, because `outcome` is moved by the `if
                 // let Ok(value)` below. Deliberately outside `health`: a store that will not take
                 // an observation says nothing about whether the device answered — the same reason a
                 // failed `upsert_latest` is not folded in.
-                if let Some((reconciler, state)) = to_report
-                   && let Err(err) = reconciler
-                       .reconcile(device.id().to_string(), dto::state_to_dto(state))
-                       .await
-               {
-                   warn!(device = device.id(), %err, "failed to report the observed recording state");
-               }
+                if let Some(((reconciler, fencing_token), state)) = to_report {
+                    match reconciler
+                        .reconcile(device.id().to_string(), fencing_token, dto::state_to_dto(state))
+                        .await
+                    {
+                        Ok(Reconciled::Applied) => {}
+                        Ok(Reconciled::Stale) => debug!(
+                            device = device.id(),
+                            "observed recording state dropped: a write of ours moved the \
+                             recording while the read was out"
+                        ),
+                        Err(err) => warn!(
+                            device = device.id(),
+                            %err,
+                            "failed to report the observed recording state"
+                        ),
+                    }
+                }
 
                 if let Ok(value) = outcome {
                     let read = Read {
@@ -1180,7 +1200,7 @@ mod tests {
     use sismatic_core::devices::transport::Transport;
     use sismatic_core::devices::transport::fake::{Exhausted, FakeTransport};
     use sismatic_core::protocol::SisError;
-    use sismatic_store::outbox::Reconcile;
+    use sismatic_store::outbox::{FencingToken, Reconcile};
     use sismatic_store::{WriteError, WriteStore};
 
     use super::*;
@@ -1223,13 +1243,18 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Reconcile for RecordingReconciler {
+        async fn fencing_token(&self, _device: DeviceId) -> Result<FencingToken, WriteError> {
+            Ok(FencingToken(0))
+        }
+
         async fn reconcile(
             &self,
             device: DeviceId,
+            _token: FencingToken,
             observed: RecordingState,
-        ) -> Result<(), WriteError> {
+        ) -> Result<Reconciled, WriteError> {
             self.observed.lock().expect("lock").push((device, observed));
-            Ok(())
+            Ok(Reconciled::Applied)
         }
     }
 
