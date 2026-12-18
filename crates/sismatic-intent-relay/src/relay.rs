@@ -625,12 +625,16 @@ async fn recover(device: &Device, drain: &dyn WriteDrain, reconcile: &dyn Reconc
 /// recording state.
 async fn observe_state(device: &Device, reconcile: &dyn Reconcile) -> Option<RecordingState> {
     // Think: fold every successful read into the desired state through `Reconcile`, and ignore
-    // a failure to fold, since the caller acts on the returned state either way.
+    // a failure to fold or a stale answer, since the caller acts on the returned state either
+    // way. The fencing token is taken before the read, for the reason on `Reconcile`.
+    let token = reconcile.fencing_token(device.id().to_string()).await.ok();
     let value = device.run(&Query::RunningState.instruction()).await.ok()?;
     let state = value.as_state()?;
-    let _ = reconcile
-        .reconcile(device.id().to_string(), dto::state_to_dto(state))
-        .await;
+    if let Some(token) = token {
+        let _ = reconcile
+            .reconcile(device.id().to_string(), token, dto::state_to_dto(state))
+            .await;
+    }
     Some(state)
 }
 

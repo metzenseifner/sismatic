@@ -69,11 +69,11 @@ reaches the outbox.
 :::
 :::
 
-The field's type admits one method, and `crates/sismatic-sync/clippy.toml`
-denies `WriteDrain`{.role-port} by path (mutation M9, @lst:anatomy-clippy). In
-set terms, $\mathrm{caps}(\texttt{sismatic-sync})$ is the methods of
-`WriteStore`{.role-port} and `Reconcile`{.role-port}, and `claim_next`,
-`settle` and `in_flight` are not in it.
+The field's type admits two methods, `fencing_token` and `reconcile`, and
+`crates/sismatic-sync/clippy.toml` denies `WriteDrain`{.role-port} by path
+(mutation M9, @lst:anatomy-clippy). In set terms,
+$\mathrm{caps}(\texttt{sismatic-sync})$ is the methods of `WriteStore`{.role-port}
+and `Reconcile`{.role-port}, and `claim_next`, `settle` and `in_flight` are not in it.
 
 ::: {.generated of="instability" #tbl:instab}
 ::: caption
