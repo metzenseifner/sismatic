@@ -189,14 +189,9 @@
             pname = "sismatic-workspace";
             strictDeps = true;
 
-            # aws-lc-sys (russh, via core's `ssh` feature, unified workspace-wide)
-            # needs cmake + perl in every build.
-            nativeBuildInputs = [
-              pkgs.cmake
-              pkgs.perl
-            ];
-            # aws-lc-sys runs cmake itself; the root has no CMakeLists.txt.
-            dontUseCmakeConfigure = true;
+            # russh runs on ring (see Cargo.toml), whose C and assembly build with
+            # plain `cc`: no cmake or perl in any build.
+            nativeBuildInputs = [ ];
 
             buildInputs = pkgs.lib.optionals pkgs.stdenv.isDarwin [
               pkgs.libiconv
@@ -256,8 +251,34 @@
           #                 Publishable sismatic-server binaries              #
           #------------------------------------------------------------------#
           # `server` links /nix/store paths (glibc interpreter on Linux, libiconv
-          # on macOS), so it runs only where that store exists. These fix that. Built
-          # natively per arch, so aws-lc-sys' C build never cross-compiles.
+          # on macOS), so it runs only where that store exists. These fix that.
+          # Linux builds natively per arch; macOS arm64 is cross-built on Linux
+          # (`serverDarwinCross`), so releasing needs no Mac.
+
+          # Oldest macOS the cross-built binaries and wheel promise to load on.
+          # zig ignores MACOSX_DEPLOYMENT_TARGET and stamps a floor of its own
+          # into every Mach-O (13.0 for zig 0.16, 15.0 for 0.17), so a nixpkgs
+          # bump can raise it. The wheel tag comes from this value; a binary
+          # needing more than the tag says installs fine and then fails to
+          # load. `assertMacosMinimum` fails the build before that can ship.
+          macosMinimum = "15.0";
+
+          # Shell snippet: fail unless the Mach-O "$1" loads on macosMinimum,
+          # i.e. its LC_BUILD_VERSION minos is at most that. Needs llvm-otool.
+          assertMacosMinimum = ''
+            assertMacosMinimum() {
+              local minos
+              minos=$(llvm-otool -l "$1" | awk '$1 == "minos" { print $2; exit }')
+              if [ -z "$minos" ]; then
+                echo "error: $1 has no LC_BUILD_VERSION" >&2
+                exit 1
+              fi
+              if [ "$(printf '%s\n%s\n' "$minos" "${macosMinimum}" | sort -V | tail -n 1)" != "${macosMinimum}" ]; then
+                echo "error: $1 needs macOS $minos, above macosMinimum ${macosMinimum}" >&2
+                exit 1
+              fi
+            }
+          '';
 
           # Rust target triple; also keys the release tarball name.
           releaseTarget =
@@ -273,7 +294,7 @@
               muslToolchain = p: (rustToolchain p).override { targets = [ releaseTarget ]; };
               craneLibMusl = (crane.mkLib pkgs).overrideToolchain muslToolchain;
 
-              # Rust bundles musl libc.a; this C toolchain is only for aws-lc-sys.
+              # Rust bundles musl libc.a; this C toolchain is only for ring.
               cc = pkgs.pkgsStatic.stdenv.cc;
               ccBin = "${cc}/bin/${cc.targetPrefix}cc";
 
@@ -350,21 +371,120 @@
 
           serverPortable = if pkgs.stdenv.isDarwin then serverPortableDarwin else serverStatic;
 
-          # Release tarball + checksum, byte-identical locally and in CI.
-          serverRelease = pkgs.runCommand "sismatic-server-release-${version}-${releaseTarget}" { } ''
-            name="sismatic-server-${version}-${releaseTarget}"
-            mkdir -p "$name" "$out"
-            cp ${serverPortable}/bin/sismatic-server ${serverPortable}/bin/sisctl \
-              ${serverPortable}/bin/sisctl-direct "$name/"
-            cp ${./LICENSE} "$name/LICENSE"
-            cp ${./README.md} "$name/README.md"
-            chmod -R u+w "$name"
+          # macOS arm64, built on Linux. zig links against its own libSystem
+          # stubs, so neither a Mac nor the macOS SDK is involved. That holds
+          # only while the darwin target links no Apple framework: ring (not
+          # aws-lc) under russh, and chrono's `now` (not `clock`, whose
+          # iana-time-zone links CoreFoundation). Linux only: nixpkgs cannot
+          # cross-compile to darwin, and on a Mac `serverPortableDarwin` exists.
+          darwinCrossTarget = "aarch64-apple-darwin";
+          serverDarwinCross =
+            let
+              crossToolchain = p: (rustToolchain p).override { targets = [ darwinCrossTarget ]; };
+              craneLibCross = (crane.mkLib pkgs).overrideToolchain crossToolchain;
 
-            # Reproducible: sorted, fixed mtime, no owners, no gzip timestamp.
-            tar --sort=name --mtime='@1' --owner=0 --group=0 --numeric-owner \
-              -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
-            ( cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
-          '';
+              crossArgs = commonArgs // {
+                pname = "sismatic-server-${darwinCrossTarget}";
+                # Same three binaries as `serverStatic`: one tarball, one layer.
+                cargoExtraArgs = "-p sismatic-server -p sisctl -p sisctl-direct";
+
+                CARGO_BUILD_TARGET = darwinCrossTarget;
+                MACOSX_DEPLOYMENT_TARGET = macosMinimum;
+                # `cargo zigbuild` in place of `cargo build`: it points cc and
+                # the linker at `zig cc -target aarch64-macos`. Build scripts and
+                # proc macros keep the native compiler.
+                cargoBuildCommand = "cargoWithProfile zigbuild";
+                # `cargo check` would run ring's build script with no target C
+                # compiler; the zigbuild step caches everything check would.
+                cargoCheckCommand = "true";
+                nativeBuildInputs = commonArgs.nativeBuildInputs ++ [
+                  pkgs.zig
+                  pkgs.cargo-zigbuild
+                ];
+                # zig and cargo-zigbuild cache under $HOME, which the sandbox lacks.
+                preBuild = ''
+                  export HOME=$TMPDIR
+                  export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+                '';
+                # Mach-O binaries cannot run here, so there is nothing to test,
+                # and binutils' strip does not understand them.
+                doCheck = false;
+                dontStrip = true;
+              };
+            in
+            craneLibCross.buildPackage (
+              crossArgs
+              // {
+                # Different target, so its own dependency layer.
+                cargoArtifacts = craneLibCross.buildDepsOnly crossArgs;
+                meta.mainProgram = "sismatic-server";
+                # Same embedded frontend as `.#server`.
+                env = uiEnv;
+              }
+            );
+
+          # crane's install hooks blank /nix/store hashes inside the binaries,
+          # which invalidates zig's ad hoc signature, and arm64 macOS refuses to
+          # exec a Mach-O whose signature does not match. Re-sign ad hoc (no
+          # identity) with rcodesign, then refuse anything that still loads a
+          # library from the store, as `serverPortableDarwin` does.
+          serverPortableDarwinCross =
+            pkgs.runCommand "sismatic-server-portable-${version}-${darwinCrossTarget}"
+              {
+                nativeBuildInputs = [
+                  pkgs.rcodesign
+                  pkgs.llvmPackages.llvm # llvm-otool
+                ];
+                meta.mainProgram = "sismatic-server";
+              }
+              ''
+                ${assertMacosMinimum}
+                mkdir -p $out/bin
+                cp ${serverDarwinCross}/bin/sismatic-server ${serverDarwinCross}/bin/sisctl \
+                  ${serverDarwinCross}/bin/sisctl-direct $out/bin/
+
+                for bin in $out/bin/sismatic-server $out/bin/sisctl $out/bin/sisctl-direct; do
+                  chmod u+w "$bin"
+                  rcodesign sign "$bin"
+                  assertMacosMinimum "$bin"
+
+                  # `llvm-otool -L` line 1 is the binary's own path; skip it.
+                  if llvm-otool -L "$bin" | tail -n +2 | grep -q /nix/store/; then
+                    echo "error: $bin links against /nix/store:" >&2
+                    llvm-otool -L "$bin" >&2
+                    exit 1
+                  fi
+                done
+              '';
+
+          # Release tarball + checksum, byte-identical locally and in CI.
+          # A function of (portable, target): one shape for every platform.
+          mkServerRelease =
+            { portable, target }:
+            pkgs.runCommand "sismatic-server-release-${version}-${target}" { } ''
+              name="sismatic-server-${version}-${target}"
+              mkdir -p "$name" "$out"
+              cp ${portable}/bin/sismatic-server ${portable}/bin/sisctl \
+                ${portable}/bin/sisctl-direct "$name/"
+              cp ${./LICENSE} "$name/LICENSE"
+              cp ${./README.md} "$name/README.md"
+              chmod -R u+w "$name"
+
+              # Reproducible: sorted, fixed mtime, no owners, no gzip timestamp.
+              tar --sort=name --mtime='@1' --owner=0 --group=0 --numeric-owner \
+                -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
+              ( cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
+            '';
+
+          serverRelease = mkServerRelease {
+            portable = serverPortable;
+            target = releaseTarget;
+          };
+
+          serverReleaseDarwinCross = mkServerRelease {
+            portable = serverPortableDarwinCross;
+            target = darwinCrossTarget;
+          };
 
           # Data the pipeline enumerates; `legacyPackages` allows plain attrsets.
           # The documentation (docs/flake.nix): the guides as a PDF and as
@@ -1126,13 +1246,9 @@
               pkgs.maturin
               pkgs.python3
             ]
-            # cmake + perl (for aws-lc-sys) come in via commonArgs.
             ++ commonArgs.nativeBuildInputs;
 
             buildInputs = commonArgs.buildInputs;
-
-            # cmake is only for aws-lc-sys; the root has no CMakeLists.txt.
-            dontUseCmakeConfigure = true;
 
             buildPhase = ''
               runHook preBuild
@@ -1171,8 +1287,6 @@
                 toolchain
                 pkgs.maturin
                 pkgs.python3
-                pkgs.cmake
-                pkgs.perl
               ]
               ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.zig ];
               text =
@@ -1191,6 +1305,43 @@
                   '';
             };
 
+          # `nix run .#build-wheel-macos [-- <maturin args>]`: the macOS arm64
+          # wheel, cross-built on Linux through `zig cc` like `serverDarwinCross`
+          # (same reasons it needs no SDK). The wheel is abi3, so the host
+          # Python only stands in for the version floor. MACOSX_DEPLOYMENT_TARGET
+          # sets the tag; the extension module inside is then held to it.
+          build-wheel-macos = pkgs.writeShellApplication {
+            name = "sismatic-build-wheel-macos";
+            runtimeInputs = [
+              ((rustToolchain pkgs).override { targets = [ darwinCrossTarget ]; })
+              pkgs.maturin
+              pkgs.python3
+              pkgs.zig
+              pkgs.llvmPackages.llvm # llvm-otool
+              # Build scripts and proc macros compile for the host; an app runs
+              # on the caller's PATH, which need not have a `cc`.
+              pkgs.stdenv.cc
+            ];
+            text = ''
+              ${assertMacosMinimum}
+              export MACOSX_DEPLOYMENT_TARGET=${macosMinimum}
+              maturin build --release \
+                --manifest-path crates/sismatic-python-facade/Cargo.toml --out dist \
+                --zig --target ${darwinCrossTarget} --interpreter python3 "$@"
+
+              # Every macOS wheel in dist/, so a stale one fails too.
+              scratch=$(mktemp -d)
+              trap 'rm -rf "$scratch"' EXIT
+              for wheel in dist/*-macosx_*.whl; do
+                python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$wheel" "$scratch"
+                while IFS= read -r -d "" module; do
+                  assertMacosMinimum "$module"
+                done < <(find "$scratch" -name '*.so' -print0)
+                rm -rf "''${scratch:?}"/*
+              done
+            '';
+          };
+
           # `nix run .#update-inventory-schema`: regenerate the current layout's
           # crates/sismatic-core/schemas/inventory.v<N>.schema.json from the
           # types the loader reads with, in the checkout it is run from. An app
@@ -1198,13 +1349,10 @@
           # working tree, which a derivation cannot. It is the freshness test
           # with UPDATE_SCHEMA set, so it writes exactly what that test checks,
           # and it refuses to touch an older layout's file, which is frozen.
-          # cmake + perl are for aws-lc-sys, which core's test build links.
           update-inventory-schema = pkgs.writeShellApplication {
             name = "sismatic-update-inventory-schema";
             runtimeInputs = [
               (rustToolchain pkgs)
-              pkgs.cmake
-              pkgs.perl
               pkgs.git
             ];
             text = ''
@@ -1226,13 +1374,10 @@
           # The server-config sibling of `update-inventory-schema`, and an app for
           # the same reason: it writes into the working tree. It is the freshness
           # test with UPDATE_SCHEMA set, so it writes exactly what that test checks.
-          # cmake + perl are for aws-lc-sys, which the server's test build links.
           update-server-config-schema = pkgs.writeShellApplication {
             name = "sismatic-update-server-config-schema";
             runtimeInputs = [
               (rustToolchain pkgs)
-              pkgs.cmake
-              pkgs.perl
               pkgs.git
             ];
             text = ''
@@ -2205,6 +2350,14 @@
             # as sismatic-server-<version>-<target>.tar.gz plus its SHA-256.
             server-portable = serverPortable;
             server-release = serverRelease;
+          }
+          # macOS arm64 cross-built on Linux: `.#server-release-aarch64-apple-darwin`
+          # is the same tarball shape as `.#server-release`, without a Mac.
+          // lib.optionalAttrs pkgs.stdenv.isLinux {
+            "server-portable-${darwinCrossTarget}" = serverPortableDarwinCross;
+            "server-release-${darwinCrossTarget}" = serverReleaseDarwinCross;
+          }
+          // {
 
             # Env surface read off `RawServerConfig`; available on every system.
             env-schema = envSchema;
@@ -2257,6 +2410,14 @@
               type = "app";
               program = pkgs.lib.getExe build-wheel;
             };
+          }
+          // lib.optionalAttrs pkgs.stdenv.isLinux {
+            build-wheel-macos = {
+              type = "app";
+              program = pkgs.lib.getExe build-wheel-macos;
+            };
+          }
+          // {
             build-sdist = {
               type = "app";
               program = pkgs.lib.getExe build-sdist;
@@ -2328,11 +2489,9 @@
                 # `cargo expand` needs nightly (via +nightly); stable stays the default.
                 pkgs.cargo-expand
                 (pkgs.rust-bin.selectLatestNightlyWith (t: t.minimal))
-                # Python packaging; cmake/perl for aws-lc-sys.
+                # Python packaging.
                 pkgs.maturin
                 pkgs.python3
-                pkgs.cmake
-                pkgs.perl
                 # Doc site (same env as `nix run .#docs`).
                 docsEnv
                 # Frontend toolchain for http-ui.

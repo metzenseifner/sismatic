@@ -105,7 +105,15 @@ pythonize = "0.29.0"
 # `default-features = false` drops the TLS stacks (and the system
 # proxy/keychain lookups behind them); the tests only ever talk to loopback.
 reqwest = { version = "0.12", default-features = false }
-russh = "0.60.3"
+# russh's defaults minus `aws-lc-rs`, plus `ring`: the same algorithms (ring has
+# GCM and ChaCha20-Poly1305 paths of its own) without aws-lc-sys' cmake build,
+# which is what lets the macOS release cross-compile on Linux (see flake.nix,
+# `serverDarwinCross`).
+russh = { version = "0.60.3", default-features = false, features = [
+  "ring",
+  "flate2",
+  "rsa",
+] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Strongly typed YAML deserializer (import path: `serde_saphyr`); the maintained
@@ -116,8 +124,10 @@ tokio = { version = "1" }
 # pulled in under that crate's `driver` feature.
 tokio-util = { version = "0.7", features = ["rt"] }
 # RFC-3339 wall-clock timestamps for the reads the sync driver persists. The
-# `clock` feature enables `Utc::now()`; no other default features are needed.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# `now` feature enables `Utc::now()`. Not `clock`: that adds `Local` via
+# iana-time-zone, which nothing here uses and which links CoreFoundation on
+# macOS, breaking the SDK-free cross build (see flake.nix, `serverDarwinCross`).
+chrono = { version = "0.4", default-features = false, features = ["now"] }
 toml = "0.8"
 # Optional in `sismatic-api-types` (feature `ts`): emit TypeScript definitions
 # from the DTOs so the web frontend shares one source of truth for JSON shapes.
